@@ -1,0 +1,52 @@
+{
+  "name": "dsh-mobile-chat",
+  "version": "0.3.1",
+  "description": "Phone chat UI for DeepSeek Harness: a header icon shows a QR code, the phone scans it and gets a mobile page served by the host.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imtokenxinluo/dsh-mobile-chat"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "web",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "mobile",
+    "phone",
+    "qr"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "platform": "web"
+    }
+  }
+}

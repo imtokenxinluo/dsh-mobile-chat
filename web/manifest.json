@@ -1,0 +1,15 @@
+{
+  "name": "DSH 手机版",
+  "short_name": "DSH",
+  "description": "在手机上使用 DeepSeek Harness 的会话",
+  "start_url": "/m/index.html",
+  "scope": "/m/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f8fa",
+  "theme_color": "#f7f8fa",
+  "icons": [
+    { "src": "/m/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/m/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

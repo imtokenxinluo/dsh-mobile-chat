@@ -1,0 +1,4 @@
+# dsh-mobile-chat bundle patch: mount the phone chat client as one row.
+- insert:
+    - id: dsh-mobile-chat
+      name: 'dsh-mobile-chat'

@@ -1,0 +1,156 @@
+# dsh-mobile-chat — 项目存档
+
+> 最后更新：2026-11-28 00:45（0.3.1：输入区对齐桌面、排队消息可编辑、提示音）
+> 位置：`D:\tool\claude_code\dsh-mobile-chat`
+> npm：`dsh-mobile-chat@0.3.1`（maintainer `luoxin10086`，MIT）
+
+## 一句话
+
+给 DeepSeek Harness 加一个**手机聊天页**：会话页顶栏一个手机图标 → 弹二维码 → 手机扫码 → 在手机浏览器里用同一个 `dsh web` 的 `/m` 页面聊天。不需要 App、不需要额外服务；链接里带 UUID，直接输地址进不来。
+
+## 架构
+
+```
+手机浏览器 ──HTTP──> dsh web (同一进程)
+   │                    ├─ /m              本插件注册的静态页（三个文件）
+   │                    ├─ /m/info         仅本机：返回带 UUID 的地址
+   │                    ├─ /m/qr.png       二维码（编码 ?t=<uuid>）
+   │                    ├─ /m/pair         POST {t} → 校验 UUID → 换发设备凭据
+   │                    ├─ /m/archive      归档清单（SWR 缓存，?fresh=1 强制重扫）
+   │                    └─ /api/mobile/v1/*   dsh-mobile-plugin 提供的移动 API
+   └─ SSE /session/stream ──> 触发刷新（350ms 去抖）
+```
+
+- **宿主半边** `lib/index.js`：`ctx.webServer.register({ kind: 'prefix', path: '/m', handler })`，同进程同端口，`inject: ['webServer']`。
+- **浏览器半边** `lib/client.js`：`window.__ModuleLoader__.load({ id, factory })`，`factory` 返回 `{ default: { name, inject: ['slots'], apply } }`；注入样式 + 右下角浮动按钮 + `conversation.session.header.actions` 插槽按钮 + 二维码弹层。
+- **手机页** `web/`：三个静态文件，无构建、无框架、零依赖（宿主侧仅依赖 `qrcode`）。
+
+## 访问控制（0.3.0 起）：扫码 = 配对，不是登录
+
+| 项目 | 说明 |
+|---|---|
+| 二维码 | 一次性配对票据 `?k=<uuid>`，5 分钟有效，核销后作废（内存 Map，重启清空） |
+| 配对 | 页面 `POST /m/pair {k, name}` → 宿主 `consumeTicket` → 读内部 6 位码 → 调 `/api/mobile/v1/pair` → 返回设备凭据 |
+| 配对之后 | 手机靠设备凭据；URL 无参数，直接输 `http://<ip>:3080/m` 即可 |
+| 未配对 | 只显示「需要扫码配对」，无输入框 |
+| 已配对 + 旧链接 | 启动优先用凭据，不会被已核销的票据拦住 |
+| 凭据失效 | 401 → 清凭据 → 提示重新扫码（不再静默重试） |
+| 多设备 | 一张票据配一台；每台独立凭据，可单独吊销 |
+
+6 位配对码仍存在（移动插件的要求），但**只活在服务端**，永不展示给用户。
+
+配对细节：所有 `/m/pair` 串行执行（移动插件的 6 位码每成功一次就轮换），遇到 401 会清码缓存并重试一次；设备名由页面按 UA 上报（微信 / iPhone / iPad / Android / Mac / Windows / Web）。
+
+## 数据接口（都来自 dsh-mobile-plugin）
+
+| 用途 | 请求 | 返回要点 |
+|---|---|---|
+| 配对 | `POST /api/mobile/v1/pair` `{code, device}` | `token`、`deviceId`、`permissions`、`credentialExpiresAt` |
+| 会话列表 | `GET /api/mobile/v1/sessions?limit=100` | `items[]`：`sessionId/title/running/completed/blank/cwd/updatedAt/lastMessage/lastTurn` |
+| 消息 | `GET /api/mobile/v1/session/messages?sessionId=&limit=50` | `items[]`：`role/text/blocks[{type:'tool-call',name,state}]/time/seq/turn` |
+| 发送 | `POST /api/mobile/v1/session/send` `{sessionId, text}` | `{ok}` |
+| 运行状态 | `GET /api/mobile/v1/monitor` | `items[]`：`sessionId/running/completed/pendingCard` |
+| 实时流 | `GET /api/mobile/v1/session/stream?sessionId=` | SSE，`data: {"type":"session/jobs|session/projection|session/queue|..."}` |
+| 归档列表 | `GET /session-archive/list` | `items[]`：`id/title/archivedAt`（来自 dsh-session-archive，**每次 7.4 秒**） |
+| 恢复归档 | `POST /session-archive/restore` `{sessionId}` | `{ok}` |
+
+鉴权头：`X-Dsh-Device-Credential: <token>`，token 存 localStorage（`dshm.token`）。
+
+## 关键决策
+
+1. **独立页面而非 CSS 补丁**：早期 `dsh-mobile-shell` 用 CSS 改桌面 DOM，出现「终端面板挤进 56px 图标栏」「切会话侧栏缩回」等问题，已卸载。
+2. **挂在宿主服务器上**，不起第二个服务（对比 dsh-pocket 的 proxy + cloudflared）。
+3. **UUID 链接即钥匙**：比 6 位码不可猜，且删掉手输入口；代价是链接泄露即失守。
+4. **不用 EventSource**：它不能带自定义头，用 `fetch` + `ReadableStream` 手写 SSE 解析。
+5. **不重写 SSE reducer**：帧只作为「有新内容」的信号，去抖 350ms 后重读派生好的消息列表。
+6. **归档走 stale-while-revalidate**：归档插件每次全量扫描 7.4 秒，宿主缓存并在过期时后台刷新，请求永不阻塞；刷新失败用 `refreshFailed` 显式暴露，不静默。
+7. **只显示顶层会话**：`session-<uuid>` 是顶层，裸 UUID 是子代理会话（评审/QA），桌面侧栏也不显示。
+8. **按 cwd 分组**：手机列表和桌面侧栏一致，默认展开最近活跃的工作区。
+
+## 踩过的坑（按踩坑顺序）
+
+| 坑 | 现象 | 结论 |
+|---|---|---|
+| 桌面 DOM 的 CSS 方案 | 终端面板挤进图标栏、逐字换行 | 放弃 CSS 补丁，改独立页 |
+| cookie 绑 authority | 换 IP/地址后 401 | 每台设备重新配对 |
+| `dsh web --host` | 绑 `127.0.0.1` 时手机打不开 | 必须绑局域网 IP；`DSH-Web.bat` 已改成自动检测 IP |
+| 会话列表首屏慢 | 5–10 秒 | 宿主预热 + 列表缓存 + 骨架屏 |
+| 列表混两个工作区 | 以为「归档的也显示了」 | 按 `cwd` 分组 |
+| 列表混子代理会话 | `game-factory-demo` 显示 29 个，电脑只有 3 个 | 只保留 `session-` 前缀的 ID |
+| 归档慢 | `/session-archive/list` 7.4 秒 | 宿主 SWR 缓存（52ms） |
+| 归档页无返回 | 只能点顶部胶囊 | 加返回箭头 + 「已归档」标题 |
+| **二维码扫不进** | 扫码后弹「需要扫码打开」 | 面板用 `?t=<时间戳>` 当缓存破坏参数，被宿主当成 UUID；改成 `_=`，并让宿主只接受标准 UUID |
+| `pnpm add file:` 是复制 | 改完源码 profile 里没变 | 每次改完重跑 `pnpm add file:...` |
+| 插件改名 | 只改目录不够 | 包名 + patch + 宿主 name + client id + profile 依赖/bundles + 重启 |
+| 延迟重启失败 | 笔记本换网后旧 IP 绑不上，脚本仍先杀了服务 | 停止前先校验绑定地址存在；`DSH-Web.bat` 改为「已运行就开浏览器」 |
+| npm 2FA | `EOTP`，`--auth-type=web` 无效 | 需要认证器 OTP，或用户自己发 |
+| npm 异步发布 | 返回 202，注册表先只有 `0.0.0-stage` | 等 1–3 分钟再看 `dist-tags` |
+| 名字被占 | `dsh-mobile-web`、`dsh-mobile-shell` 已有人发布 | 用 `dsh-mobile-chat` |
+
+## 开发流程
+
+```powershell
+# 改 web/ 或 lib/ 后同步到 profile
+cd D:\tool\dsh_data\profiles\web
+pnpm add "file:D:/tool/claude_code/dsh-mobile-chat" -w --reporter=silent
+
+# 只改 web/：手机刷新即可（宿主按请求读盘）
+# 改 lib/index.js 或 lib/client.js：需要重启 dsh web
+```
+
+启动（桌面快捷方式 `DSH-Web.bat`，已改成自动检测 IP + 已运行则只开浏览器）：
+
+```bat
+D:\tool\npmPlugin\dsh.cmd web --host <检测到的局域网IP>
+```
+
+## 发布流程
+
+```powershell
+cd D:\tool\claude_code\dsh-mobile-chat
+npm pack --dry-run                                   # 确认 8 个文件、无本地路径
+npm publish --registry https://registry.npmjs.org    # 需要 OTP
+```
+
+发布后验证：
+
+```powershell
+curl -s https://registry.npmjs.org/dsh-mobile-chat | node -e "..."
+# dist-tags.latest 是否为新版本；dist.shasum 是否与本地 npm pack 一致
+```
+
+**同一版本号不能重发**；改内容先升 version。0.2.0 的 shasum：`53554d7d3731f520a5c192e79f5c5bf562526d84`。
+
+## 已验证过的
+
+- 新设备扫码（全新浏览器配置）→ 自动配对 → 直接进列表；
+- 直接访问 `/m/index.html`（无 `t`）→ 显示「需要扫码打开」，无输入框；
+- 会话按工作区分组（claude_code 10 / game-factory-demo 3，与桌面一致）；
+- 归档页 52ms 渲染 19 条、返回箭头、恢复后缓存失效；
+- SWR：过期 69 秒后请求仍 27ms 返回并后台刷新，9 秒后 age 归零；
+- 消息时间、回复用时、运行中「深度求索中 · 用时」；
+- 桌面 1280 宽度不受影响。
+
+## 未完成 / 下一步
+
+1. **审批与提问卡片**（`/approval/respond`、`/question/respond` 已就绪，`/monitor` 带 `pendingCard`）；
+2. **推送通知**（PWA + Web Push），手机客户端的核心价值；
+3. SSE 逐字增量渲染（现在只触发整段刷新）；
+4. 文件/图片上传（`/upload/begin|chunk|finish`）；
+5. PWA（manifest + 添加到主屏幕）；
+6. 「重置访问链接」按钮（现在只能删 `access.json`）；
+7. Markdown 表格与有序列表；
+8. 工作区折叠状态持久化。
+
+## 相关文件
+
+| 文件 | 作用 |
+|---|---|
+| `lib/index.js` | 宿主：`/m` 静态、`/m/info`、`/m/qr.png`、`/m/pair`、`/m/archive` |
+| `lib/client.js` | 浏览器：样式、浮动按钮、顶栏按钮、二维码弹层 |
+| `web/index.html` | 页面骨架（列表 / 对话 / 输入 / 扫码提示 / 计时条） |
+| `web/app.js` | 全部客户端逻辑（UUID 配对、列表、消息、SSE、归档、计时） |
+| `web/style.css` | 手机样式，跟随系统深色模式 |
+| `cordis.patch.yml` | 插件行注册 |
+| `README.md` | 对外说明（npm 页面用） |
+| `PROJECT.md` | 本文件 |
