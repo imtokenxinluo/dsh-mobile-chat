@@ -154,3 +154,25 @@ curl -s https://registry.npmjs.org/dsh-mobile-chat | node -e "..."
 | `cordis.patch.yml` | 插件行注册 |
 | `README.md` | 对外说明（npm 页面用） |
 | `PROJECT.md` | 本文件 |
+
+---
+
+## 2026-11-28 进展与事故记录
+
+### 完成
+- 输入区对齐桌面：`+` 图片上传、`/` 指令、`@` 文件、权限胶囊、模型胶囊、停止/发送随输入切换
+- 排队消息：展示 + 编辑 / 立即 / 删除
+- 提问卡（`question/requested`）：手机可回答，含计划评审
+- 常用任务模板（localStorage）、长按消息复制 / 分享
+- 公网链路打通：`dsh-mobile-relay` 部署在阿里云 8.137.217.147:8081，手机蜂窝网络实测可用
+- 两个包均开源：`dsh-mobile-chat`、`dsh-mobile-relay`（MIT，GitHub imtokenxinluo）
+
+### 事故与教训
+1. **`taskkill /T` 连带杀掉 DSH 进程** → 用户以为"关机"。以后只用单 PID，不用 `/T`。
+2. **`package.json` 被插入字面 `` `n ``** → JSON 非法 → 插件 import 失败 → `/m` 404。改 JSON 必须用编辑器并 `require()` 校验后再同步。
+3. **重启脚本日志文件冲突** → `EBUSY`，重启半途而废。日志路径不复用。
+4. **公开仓库泄露租户 token**（`start-client.bat` 被 `git add -A`）→ 已从仓库移除、轮换 token、客户端更新。
+
+### 当前阻塞
+- ICP 备案未提交（域名实名 11-28 通过，需满 3 个工作日，约 12-02）
+- 语音输入 / 系统推送依赖 HTTPS（Secure Context），备案后实现
