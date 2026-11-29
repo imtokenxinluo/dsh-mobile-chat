@@ -465,6 +465,10 @@ body {
 }
 .composer textarea::placeholder { color: var(--muted); }
 .composer-row { display: flex; align-items: center; gap: 8px; }
+.chips { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips > .model-chip { flex: 0 0 auto; max-width: 52vw; }
+.composer-row > #send, .composer-row > .attach-btn { flex: 0 0 auto; }
 .composer-gap { flex: 1; }
 .model-chip {
   border: 1px solid var(--line);
@@ -709,4 +713,20 @@ body {
   padding: 8px 10px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* Markdown 表格：手机端横向可滚动，不撑破气泡 */
+.msg .text .table-wrap { overflow-x: auto; margin: 8px 0; }
+.msg .text table { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+.msg .text th, .msg .text td {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+}
+.msg .text th { background: rgba(127, 127, 127, 0.1); font-weight: 600; }
+@media (max-width: 600px) {
+  /* 手机上没有横向滚动条，代码块直接折行更实用 */
+  .msg .text pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }

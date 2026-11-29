@@ -288,10 +288,15 @@
     return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   }
 
+  /** 「刚刚」后面不该再加「前」。 */
+  function withAgo(text) {
+    return text === '刚刚' ? text : `${text}前`
+  }
   function relative(ts) {
     if (!ts) return ''
     const diff = Date.now() - ts
     if (diff < 60_000) return '刚刚'
+    // 调用方会补「前」，所以这里只返回相对量本身
     if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟`
     if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
     return `${Math.floor(diff / 86_400_000)} 天`
@@ -337,7 +342,7 @@
   function archiveHint(count) {
     const meta = state.archiveMeta
     if (meta !== null && meta.refreshFailed) {
-      const age = meta.ageMs === null ? '' : `${relative(Date.now() - meta.ageMs)}前`
+      const age = meta.ageMs === null ? '' : withAgo(relative(Date.now() - meta.ageMs))
       return `归档清单刷新失败${age === '' ? '' : `，显示的是 ${age}的数据`}。`
     }
     if (meta !== null && meta.refreshing) return '正在后台刷新归档清单…'
@@ -587,10 +592,18 @@
   /** Model picker: mirrors the desktop composer's model menu. */
   let modelState = { groups: [], current: null }
 
+  /** Phone-width label: drop the noisy vendor prefix so the chip fits. */
+  function shortModelName(name) {
+    const text = String(name ?? '')
+      .replace(/^DeepSeek[- ]?/i, '')
+      .replace(/-Flash$/, ' Flash')
+    return text.length > 12 ? `${text.slice(0, 12)}…` : text
+  }
+
   function modelLabel(model, effort) {
     if (model === null) return '模型'
     const effortText = effort === null || effort === undefined ? '' : ` · ${effort}`
-    return `${model.name}${effortText}`
+    return `${shortModelName(model.name)}${effortText}`
   }
 
   function findModel(provider, modelId) {
@@ -730,7 +743,7 @@
       <div class="s-title">${escapeHtml(s.title || '未命名会话')}</div>
       <div class="s-meta">
         ${s.running ? '<span class="dot"></span><span>运行中</span>' : ''}
-        <span>${relative(s.updatedAt)}前</span>
+        <span>${withAgo(relative(s.updatedAt))}</span>
       </div>
       ${preview ? `<div class="s-preview">${escapeHtml(preview)}</div>` : ''}`
     li.addEventListener('click', () => openSession(s.sessionId, s.title))
@@ -825,7 +838,7 @@
           const li = document.createElement('li')
           li.innerHTML = `
             <div class="s-title">${escapeHtml(item.title || '未命名会话')}</div>
-            <div class="s-meta"><span>${relative(item.archivedAt)}前归档</span>
+            <div class="s-meta"><span>${withAgo(relative(item.archivedAt))}归档</span>
               <button class="restore" data-id="${escapeHtml(item.id)}">恢复</button>
             </div>`
           li.querySelector('.restore').addEventListener('click', async (event) => {
@@ -889,16 +902,40 @@
     let html = ''
     let inFence = false
     let inList = false
+    let tableRows = []
     const closeList = () => { if (inList) { html += '</ul>'; inList = false } }
+    const closeTable = () => {
+      if (tableRows.length === 0) return
+      const cellsOf = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+      const [head, , ...body] = tableRows
+      html += '<div class="table-wrap"><table><thead><tr>'
+      for (const cell of cellsOf(head)) html += `<th>${inlineMd(cell)}</th>`
+      html += '</tr></thead><tbody>'
+      for (const row of body) {
+        html += '<tr>'
+        for (const cell of cellsOf(row)) html += `<td>${inlineMd(cell)}</td>`
+        html += '</tr>'
+      }
+      html += '</tbody></table></div>'
+      tableRows = []
+    }
     for (const raw of lines) {
       const line = raw
       if (/^\s*```/.test(line)) {
         closeList()
+        closeTable()
         html += inFence ? '</code></pre>' : '<pre><code>'
         inFence = !inFence
         continue
       }
       if (inFence) { html += `${line}\n`; continue }
+      // GitHub 风格表格：| a | b | 后面跟一行 |---|---|
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        closeList()
+        tableRows.push(line)
+        continue
+      }
+      if (tableRows.length > 0) closeTable()
       const heading = /^(#{1,4})\s+(.*)$/.exec(line)
       if (heading) { closeList(); html += `<h${heading[1].length}>${inlineMd(heading[2])}</h${heading[1].length}>`; continue }
       const item = /^\s*[-*]\s+(.*)$/.exec(line)
@@ -912,6 +949,7 @@
       html += `<p>${inlineMd(line)}</p>`
     }
     closeList()
+    closeTable()
     if (inFence) html += '</code></pre>'
     return html
   }

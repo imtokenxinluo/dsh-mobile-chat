@@ -66,10 +66,11 @@
       <textarea id="input" rows="1" placeholder="描述你要构建的内容，/ 指令" enterkeyhint="send"></textarea>
       <div class="composer-row">
         <button type="button" id="attach" class="attach-btn" aria-label="添加图片">+</button>
-        <button type="button" id="tpl-chip" class="model-chip">模板</button>
-        <button type="button" id="perm-chip" class="model-chip">权限</button>
-        <button type="button" id="model-chip" class="model-chip">模型</button>
-        <span class="composer-gap"></span>
+        <div class="chips" id="chips">
+          <button type="button" id="tpl-chip" class="model-chip">模板</button>
+          <button type="button" id="perm-chip" class="model-chip">权限</button>
+          <button type="button" id="model-chip" class="model-chip">模型</button>
+        </div>
         <button id="send" type="submit" aria-label="发送">↑</button>
       </div>
     </div>
