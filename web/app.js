@@ -79,7 +79,6 @@
   const el = {
     back: $('back'),
     title: $('title'),
-    refresh: $('refresh'),
     arch: $('arch'),
     search: $('search'),
     newSession: $('new-session'),
@@ -412,6 +411,25 @@ async function api(path, options = {}) {
     return null
   }
 
+  /** 手机端本地指令：点了直接执行，不写进输入框。 */
+  const LOCAL_COMMANDS = [
+    { name: 'new', description: '新建会话', action: () => createSession() },
+    { name: 'model', description: '切换模型', action: () => openModelSheet() },
+    { name: 'tpl', description: '插入模板', action: () => openTplSheet() },
+    { name: 'help', description: '查看全部指令', action: () => showCommandHelp() },
+  ]
+
+  let hostCommandHelp = []
+
+  function showCommandHelp() {
+    const rows = [
+      ...LOCAL_COMMANDS.map((item) => `/${item.name} — ${item.description}`),
+      ...hostCommandHelp,
+    ]
+    el.msgPreview.textContent = rows.join('\n')
+    el.msgSheet.hidden = false
+  }
+
   function hideSuggest() {
     el.suggest.hidden = true
     el.suggest.innerHTML = ''
@@ -447,8 +465,20 @@ async function api(path, options = {}) {
       button.querySelector('.s-desc').textContent = item.desc || ''
       button.addEventListener('click', (event) => {
         event.preventDefault()
+        if (typeof item.action === 'function') {
+          const range = suggestRange
+          hideSuggest()
+          // 清掉已经输入的 /xxx，别让它留在输入框里
+          if (range !== null) {
+            const value = el.input.value
+            el.input.value = value.slice(0, range.start) + value.slice(range.end)
+          }
+          item.action()
+          return
+        }
         pickSuggest(item.insert)
       })
+
       el.suggest.appendChild(button)
     }
     el.suggest.hidden = false
@@ -469,15 +499,21 @@ async function api(path, options = {}) {
   async function suggestFor(trigger) {
     if (trigger.kind === 'command') {
       const commands = await loadCommands()
+      hostCommandHelp = commands.map((command) => `/${command.name} — ${command.description || ''}`)
       const query = trigger.query.toLowerCase()
-      const items = commands
-        .filter((command) => String(command.name || '').toLowerCase().startsWith(query))
-        .slice(0, 12)
-        .map((command) => ({
-          label: `/${command.name}`,
-          desc: command.description || '',
-          insert: `/${command.name} `,
-        }))
+      const matches = (name) => String(name || '').toLowerCase().startsWith(query)
+
+      const local = LOCAL_COMMANDS.filter((item) => matches(item.name)).map((item) => ({
+        label: `/${item.name}`,
+        desc: item.description,
+        action: item.action,
+      }))
+      const remote = commands.filter((command) => matches(command.name)).map((command) => ({
+        label: `/${command.name}`,
+        desc: command.description || '',
+        insert: `/${command.name} `,
+      }))
+      const items = [...local, ...remote].slice(0, 12)
       if (document.activeElement !== el.input) return
       suggestRange = { start: trigger.start, end: trigger.end }
       renderSuggest(items, '没有匹配的指令')
@@ -888,24 +924,8 @@ async function api(path, options = {}) {
         <span>${withAgo(relative(s.updatedAt))}</span>
       </div>
       ${preview ? `<div class="s-preview">${escapeHtml(preview)}</div>` : ''}`
-    // 长按会话行 → 重命名（普通点击仍然是进入会话）
-    let pressTimer = null
-    let longPressed = false
-    li.addEventListener('pointerdown', () => {
-      longPressed = false
-      pressTimer = setTimeout(() => {
-        longPressed = true
-        openRename(s.sessionId, s.title)
-      }, 550)
-    })
-    const clearPress = () => { if (pressTimer !== null) { clearTimeout(pressTimer); pressTimer = null } }
-    li.addEventListener('pointerup', clearPress)
-    li.addEventListener('pointercancel', clearPress)
-    li.addEventListener('pointermove', clearPress)
-    li.addEventListener('click', () => {
-      if (longPressed) { longPressed = false; return }
-      openSession(s.sessionId, s.title)
-    })
+    // 只保留点击进入：长按手势在部分手机上会吞掉点击，导致「会话打不开」
+    li.addEventListener('click', () => { void openSession(s.sessionId, s.title) })
     return li
   }
 
@@ -1271,6 +1291,8 @@ async function api(path, options = {}) {
   }
 
   function markRunning(running) {
+    // 不在会话页（比如刚点了返回）就不要触发完成提示音
+    if (running === false && state.sessionId === null) { state.running = false; state.runSeen = false; return }
     if (running === state.running) return
     state.running = running
     syncSendButton()
@@ -1295,8 +1317,12 @@ async function api(path, options = {}) {
 
   async function pollMonitor() {
     if (!state.sessionId) return
+    // 返回列表时可能还有一次请求在飞：回来发现会话已经变了就丢掉，
+    // 否则会把「切换会话」误判成「跑完了」，触发提示音（2026-12-02 的 bug）。
+    const watching = state.sessionId
     try {
       const body = await api('/monitor')
+      if (state.sessionId !== watching) return
       const item = (body.items || []).find((entry) => entry.sessionId === state.sessionId)
       markRunning(item !== undefined && item.running === true)
       // 隧道下 SSE 不可用，排队项只能靠这条轮询补；宿主没这个接口时静默忽略。
@@ -1379,12 +1405,57 @@ async function api(path, options = {}) {
    * events past that watermark (or `resyncRequired` when the gap is too wide).
    * Idle polls therefore cost a couple of KB instead of a full page of history.
    */
+  /* ── 会话消息缓存 ────────────────────────────────────────────
+     首屏先画上次的内容，避免「加载中…」停留太久；15 分钟过期。 */
+  const CACHE_TTL_MS = 15 * 60 * 1000
+
+  function cacheKey(sessionId) {
+    return `dshm.msgs.${sessionId}`
+  }
+
+  function saveMessageCache(sessionId, items) {
+    if (!sessionId || items.length === 0) return
+    try {
+      const slim = items.slice(-20).map((item) => ({
+        id: item.id,
+        role: item.role,
+        seq: item.seq,
+        time: item.time,
+        text: typeof item.text === 'string' ? item.text.slice(0, 4000) : '',
+        blocks: Array.isArray(item.blocks) ? item.blocks.filter((block) => block && block.type === 'text') : [],
+      }))
+      localStorage.setItem(cacheKey(sessionId), JSON.stringify({ at: Date.now(), items: slim }))
+    } catch { /* 配额满了就算了 */ }
+  }
+
+  function readMessageCache(sessionId) {
+    try {
+      const raw = localStorage.getItem(cacheKey(sessionId))
+      if (raw === null) return null
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed.at !== "number") return null
+      if (Date.now() - parsed.at > CACHE_TTL_MS) return null
+      return Array.isArray(parsed.items) ? parsed.items : null
+    } catch { return null }
+  }
+
+  function paintCachedMessages(sessionId) {
+    const cached = readMessageCache(sessionId)
+    if (cached === null || cached.length === 0) {
+      el.messages.innerHTML = '<div class="hint">加载中…</div>'
+      return
+    }
+    state.items = cached
+    state.lastSeq = null
+    renderMessages(cached)
+  }
+
   async function loadMessages(full = false) {
     if (!state.sessionId) return
     const incremental = !full && typeof state.lastSeq === 'number'
     const query = incremental
       ? `sessionId=${encodeURIComponent(state.sessionId)}&afterSeq=${state.lastSeq}&limit=50`
-      : `sessionId=${encodeURIComponent(state.sessionId)}&limit=50`
+      : `sessionId=${encodeURIComponent(state.sessionId)}&limit=30`
     const body = await api(`/session/messages?${query}`)
     if (body.resyncRequired === true) {
       await loadMessages(true)
@@ -1410,6 +1481,7 @@ async function api(path, options = {}) {
     state.lastSeq = maxSeq
     syncPermission(state.items)
     renderMessages(state.items)
+    saveMessageCache(state.sessionId, state.items)
   }
 
   /** The `/permission` command leaves its answer in the transcript; read it. */
@@ -1864,11 +1936,14 @@ async function api(path, options = {}) {
     setView('chat')
     el.input.value = loadDraft(sessionId)
     syncSendButton()
-    el.messages.innerHTML = '<div class="hint">加载中…</div>'
+    // 先用上次的缓存铺一遍，网络回来再替换：体感快很多
+    paintCachedMessages(sessionId)
     try {
       await loadMessages()
     } catch (error) {
-      el.messages.innerHTML = `<div class="hint">加载失败：${escapeHtml(error.message)}</div>`
+      if (state.items.length === 0) {
+        el.messages.innerHTML = '<div class="hint">加载失败：' + escapeHtml(error.message) + '</div>'
+      }
     }
     startPolling(2500)
     startMonitor()
@@ -2106,7 +2181,6 @@ async function api(path, options = {}) {
     })
   }
   el.back.addEventListener('click', backToList)
-  el.refresh.addEventListener('click', () => (state.sessionId ? loadMessages() : loadList()))
   el.sendQueue.addEventListener('click', () => {
     const pending = state.pendingSend
     closeSendMode()

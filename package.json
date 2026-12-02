@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-chat",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Phone chat UI for DeepSeek Harness: a header icon shows a QR code, the phone scans it and gets a mobile page served by the host.",
   "license": "MIT",
   "repository": {
