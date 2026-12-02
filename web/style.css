@@ -1033,3 +1033,18 @@ body {
   border-color: #e5484d;
   box-shadow: 0 0 0 2px color-mix(in srgb, #e5484d 22%, transparent);
 }
+
+/* 加载更早的消息 */
+.older-more {
+  display: block;
+  width: 100%;
+  margin: 4px 0 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+}
+.older-more:active { background: var(--border); }

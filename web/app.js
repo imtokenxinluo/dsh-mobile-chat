@@ -395,6 +395,11 @@ async function api(path, options = {}) {
   /** "/" command and "@" file suggestions for the composer. */
   let commandCache = null
   let fileQueryTimer = null
+  // 更早消息的分页状态
+  let hasMoreOlder = true
+  let loadingOlder = false
+  let olderAnchor = null
+
   let suggestItems = []
   let suggestRange = null
 
@@ -1197,6 +1202,50 @@ async function api(path, options = {}) {
     return s === 0 ? `${m} 分钟` : `${m} 分 ${s} 秒`
   }
 
+  /** 往上翻到顶时，取一页更早的消息插到前面，并保持当前阅读位置。 */
+
+  async function loadOlderMessages() {
+    if (loadingOlder || !hasMoreOlder || !state.sessionId) return
+    const firstSeq = state.items.find((item) => typeof item.seq === "number")?.seq
+    if (typeof firstSeq !== "number") { hasMoreOlder = false; return }
+
+    loadingOlder = true
+    const scroller = el.chat ?? el.messages
+    const prevHeight = scroller.scrollHeight
+    const prevTop = scroller.scrollTop
+    el.messages.insertAdjacentHTML("afterbegin", '<div class="hint" id="older-loading">加载更早的消息…</div>')
+
+    try {
+      const body = await api(
+        `/session/messages?sessionId=${encodeURIComponent(state.sessionId)}&beforeSeq=${firstSeq}&limit=30`,
+      )
+      const older = Array.isArray(body.items) ? body.items : []
+      const known = new Set(state.items.map((item) => item.seq))
+      const fresh = older.filter((item) => !known.has(item.seq))
+      // 只有「这次没拿到任何新条目」才算到底：宿主有时只给几条，
+      // 用条数判断会过早停掉（2026-12-02 的 bug）。
+      if (fresh.length === 0) hasMoreOlder = false
+      if (fresh.length > 0) {
+        state.items = [...fresh, ...state.items]
+        renderMessages(state.items)
+        // 把滚动位置钉在原来那条消息上
+        const delta = scroller.scrollHeight - prevHeight
+        scroller.scrollTop = prevTop + delta
+      } else {
+        document.getElementById("older-loading")?.remove()
+        if (state.items.length > 0) {
+          el.messages.insertAdjacentHTML("afterbegin", '<div class="hint">没有更早的消息了</div>')
+        }
+      }
+    } catch {
+      document.getElementById("older-loading")?.remove()
+      hasMoreOlder = true
+    } finally {
+      loadingOlder = false
+      document.getElementById("older-loading")?.remove()
+    }
+  }
+
   function renderMessages(items) {
     for (const m of items) {
       if (m.role === 'user' && typeof m.time === 'number') state.lastUserAt = Math.max(state.lastUserAt, m.time)
@@ -1264,7 +1313,11 @@ async function api(path, options = {}) {
     // 真正的滚动容器是 main#view-chat（overflow-y:auto），不是 #messages。
     const scroller = el.chat ?? el.messages
     const nearBottom = first || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
-    el.messages.innerHTML = html.join('')
+    const olderButton = hasMoreOlder
+      ? '<button type="button" class="older-more" id="older-more">↑ 加载更早的消息</button>'
+      : ''
+    el.messages.innerHTML = olderButton + html.join('')
+    document.getElementById('older-more')?.addEventListener('click', () => void loadOlderMessages())
     state.messagesRendered = true
     decorateMessages()
     if (nearBottom) {
@@ -1290,7 +1343,7 @@ async function api(path, options = {}) {
     el.runtime.textContent = formatElapsed(elapsed)
   }
 
-  function markRunning(running) {
+  function markRunning(running, options = {}) {
     // 不在会话页（比如刚点了返回）就不要触发完成提示音
     if (running === false && state.sessionId === null) { state.running = false; state.runSeen = false; return }
     if (running === state.running) return
@@ -1303,7 +1356,7 @@ async function api(path, options = {}) {
       el.runbar.hidden = false
       updateRuntime()
     } else {
-      const finished = state.runSeen === true
+      const finished = state.runSeen === true && options.silent !== true
       state.runSeen = false
       state.runStart = 0
       el.runbar.hidden = true
@@ -1397,7 +1450,51 @@ async function api(path, options = {}) {
     if (state.runTimer !== null) clearInterval(state.runTimer)
     state.monitorTimer = null
     state.runTimer = null
-    markRunning(false)
+    markRunning(false, { silent: true })
+  }
+
+  /**
+   * 离开会话页后，后台继续盯着刚离开的那个会话：
+   * 跑完了响一次提示音，然后自己停。用户回到列表也能收到提醒。
+   */
+  let awayWatch = null
+
+  function stopAwayWatch() {
+    if (awayWatch !== null && awayWatch.timer !== null) clearInterval(awayWatch.timer)
+    awayWatch = null
+  }
+
+  /** 离场监视的判定：还在跑就记住，变了就响一次并收工。 */
+  function applyAwayMonitor(running) {
+    if (awayWatch === null) return "no-watch"
+    if (running) { awayWatch.wasRunning = true; return "still-running" }
+    if (awayWatch.wasRunning) {
+      awayWatch.wasRunning = false
+      notify("done")
+      stopAwayWatch()
+      return "chimed"
+    }
+    return "idle"
+  }
+
+  function startAwayWatch(sessionId) {
+    stopAwayWatch()
+    if (!sessionId) return
+    awayWatch = { sessionId, wasRunning: true, startedAt: Date.now(), timer: null }
+    awayWatch.timer = setInterval(async () => {
+      if (awayWatch === null) return
+      // 已经回到这个会话、或者盯太久了，就收工
+      if (state.sessionId === awayWatch.sessionId) { stopAwayWatch(); return }
+      if (Date.now() - awayWatch.startedAt > 30 * 60 * 1000) { stopAwayWatch(); return }
+      try {
+        const body = await api('/monitor')
+        if (awayWatch === null) return
+        const item = (body.items || []).find((entry) => entry.sessionId === awayWatch.sessionId)
+        const running = item !== undefined && item.running === true
+        applyAwayMonitor(running)
+
+      } catch { /* 网络抖动忽略，下次再试 */ }
+    }, 3000)
   }
 
   /**
@@ -1476,6 +1573,9 @@ async function api(path, options = {}) {
         else bySeq.set(`id:${item.id}`, item)
       }
       state.items = [...bySeq.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+      // 首屏拿到的条数达到上限，说明前面可能还有；不足就是到底了
+      // 不靠条数猜「到底」——宿主常少给几条（29/30），真正的判断在 loadOlderMessages 里
+      hasMoreOlder = true
     }
     const maxSeq = state.items.reduce((max, item) => (typeof item.seq === 'number' && item.seq > max ? item.seq : max), state.lastSeq ?? 0)
     state.lastSeq = maxSeq
@@ -1597,6 +1697,16 @@ async function api(path, options = {}) {
 
   /** One debounced refresh per window, no matter how many frames arrive. */
   /** 翻上去之后给一个回到最新的入口；贴底时自动隐藏。 */
+  /** 滚到接近顶部就自动补一页更早的消息。 */
+  function wireLoadOlder() {
+    const scroller = el.chat
+    if (!scroller) return
+    scroller.addEventListener("scroll", () => {
+      if (scroller.scrollTop > 120) return
+      void loadOlderMessages()
+    }, { passive: true })
+  }
+
   function wireToBottom() {
     const button = $('to-bottom')
     if (button === null) return
@@ -1922,8 +2032,11 @@ async function api(path, options = {}) {
   }
 
   async function openSession(sessionId, title) {
+    stopAwayWatch()
     if (sessionId !== state.sessionId) markSeen(state.sessionId, Date.now())
     state.sessionId = sessionId
+    hasMoreOlder = true
+    loadingOlder = false
     state.lastSeq = null
     state.items = []
     state.messagesRendered = false
@@ -1961,12 +2074,16 @@ async function api(path, options = {}) {
       leaveArchive()
       return
     }
+    // 必须在 stopMonitor() 之前记：它会把 running / runSeen 清成 false
+    const leavingSession = state.sessionId
+    const leavingRunning = state.running === true || state.runSeen === true
     if (state.timer) clearInterval(state.timer)
     state.timer = null
     closeStream()
     stopMonitor()
     state.sessionId = null
     setView('list')
+    if (leavingRunning) startAwayWatch(leavingSession)
     loadList()
   }
 
@@ -2163,6 +2280,7 @@ async function api(path, options = {}) {
   }
 
   wireToBottom()
+  wireLoadOlder()
   el.title.addEventListener('click', () => {
     if (state.sessionId) openRename(state.sessionId, state.title)
   })
