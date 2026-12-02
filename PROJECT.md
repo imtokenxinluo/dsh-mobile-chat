@@ -176,3 +176,71 @@ curl -s https://registry.npmjs.org/dsh-mobile-chat | node -e "..."
 ### 当前阻塞
 - ICP 备案未提交（域名实名 11-28 通过，需满 3 个工作日，约 12-02）
 - 语音输入 / 系统推送依赖 HTTPS（Secure Context），备案后实现
+---
+
+## 2026-12-01 复盘：这两天踩过的坑（按代价排序）
+
+### 1. `--host 0.0.0.0` DSH 不支持（浪费 2 轮 + 服务中断）
+
+DSH 只接受具体 IP。传 `0.0.0.0` 时进程**启动约 10 秒后 exit code 1**，日志里只有一行
+RemoteException，容易误判成"端口占用"。
+
+- 正确做法：绑当前局域网 IP（launcher 的默认行为）
+- 想让程序"不依赖 IP"，要么改程序，要么让调用方（隧道客户端）每次重连时**重新探测** IP
+
+### 2. pnpm 会复用旧副本，改了代码却没进安装目录
+
+`pnpm add file:...` 在版本号不变时可能直接复用缓存，**安装目录的 mtime 比源码还旧**。
+后果：改了权限面板逻辑，手机上跑的还是旧代码，白查一小时。
+
+- 现在每次改完必须验证：比对 mtime，或 `curl /m/app.js | grep 特征串`
+- 更狠的办法：删 `node_modules/<pkg>` 再 `pnpm add`
+
+### 3. Windows 批处理必须 CRLF
+
+用写文件工具写 `.bat` 会得到 LF 换行，cmd 把整个文件当一行解析，
+报错形如 `'n' 不是内部或外部命令`。**bat 一律用 `Set-Content -Encoding ascii` 生成**。
+
+### 4. 别在同一条命令里"杀进程 + 起进程"
+
+连着两次 `taskkill` 之后命令被中断（因为我杀的是承载当前会话的进程），
+服务就空在那儿等人手动救。**重启必须交给独立的、已 detach 的脚本**：
+`kill → 等待 → watchdog 接管 → 重启隧道客户端`，每一步都写日志。
+
+### 5. 隧道不支持 SSE
+
+`/session/stream` 在隧道里返回 501，页面回落到轮询。于是：
+- 流式输出没有（只能整段刷新）
+- **排队项完全看不到**（`session/queue` 只走 SSE）
+- 审批/提问卡片延迟高
+
+排队编辑因此做不成：宿主只暴露了 `updateQueue`（写），没有"读队列"的 RPC，
+fork 里 `ctx.get('sessions')` 拿不到 inbox，只能返回 `unsupported`。
+
+### 6. fork 的新路由要登记权限，否则 403
+
+`permissions.js` 里每个路径都有档位；漏登记会返回
+`permission-unclassified ↓ "这条接口没有登记所需权限，暂不放行"`。
+新加路由 = 注册路由 + 登记权限，两处都要改。
+
+### 7. 滚动容器不是消息列表
+
+`#messages` 是 `overflow: visible`，真正的滚动容器是 `main#view-chat`。
+改滚动逻辑前先问 DOM："哪个元素的 scrollHeight > clientHeight"。
+
+### 8. CodeBuddy / WorkBuddy 的探索结论
+
+- WorkBuddy 内置腾讯 CodeBuddy CLI（`@genie/agent-cli`），支持
+  `-p --output-format stream-json`、`--serve`（REST + SSE + ACP）、`--permission-mode`，
+  还能跑 `deepseek-*` / `glm-*` / `kimi-*` 模型
+- `--serve` 的网关 API 是 Swagger 文档化的（129 个端点），**接它不需要写 CLI 适配器**
+- 但模型调用要求登录腾讯账号（`AuthenticationRequiredError`），且 API 标着 Beta
+- Web UI 没打包（页面只提示"自行 npm run build"），所以手机端得我们自己出
+- 法律边界：本地自用风险低；**从 WorkBuddy 包里抠 `codebuddy-lite-wb.mjs` 分发 = 侵权**
+
+### 9. 备案与合规
+
+- 蜀ICP备2026076137号，2026-12-01 通过
+- 个人备案是**非经营性**：把服务器给第三方用（尤其收费）需要增值电信业务经营许可证
+- 备案号已挂手机页底部（部署副本注入，源码保持空，不能带进 npm 包）
+- 通过后 30 天内还要办**公安联网备案**

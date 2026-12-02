@@ -6,6 +6,8 @@
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
     sessionId: null,
+    sessions: [],
+    search: '',
     title: '',
     timer: null,
     archivedView: false,
@@ -14,6 +16,8 @@
     runStart: 0,
     runTimer: null,
     monitorTimer: null,
+    listTimer: null,
+    listSignature: '',
     lastUserAt: 0,
     streamCtl: null,
     refreshTimer: null,
@@ -25,8 +29,10 @@
     pendingSend: null,
     pendingModel: null,
     permission: null,
-    pollBase: 2500,
+    permissionAt: 0,
+    pollBase: 1200,
     lastSeq: null,
+    messagesRendered: false,
     items: [],
     editingQueueId: null,
     question: null,
@@ -75,6 +81,14 @@
     title: $('title'),
     refresh: $('refresh'),
     arch: $('arch'),
+    search: $('search'),
+    newSession: $('new-session'),
+    lightbox: $('lightbox'),
+    lightboxImg: $('lightbox-img'),
+    renameSheet: $('rename-sheet'),
+    renameInput: $('rename-input'),
+    renameSave: $('rename-save'),
+    renameCancel: $('rename-cancel'),
     list: $('view-list'),
     sessions: $('sessions'),
     hint: $('list-hint'),
@@ -245,9 +259,12 @@
     el.composer.hidden = list
     // The archive view is a sub-page of the list, so it gets its own back arrow.
     el.back.hidden = list && !state.archivedView
+    if (el.newSession !== undefined && el.newSession !== null) el.newSession.hidden = !list || state.archivedView
     if (!list) el.arch.hidden = true
     else updateArchiveButton()
     el.title.textContent = list ? (state.archivedView ? '已归档' : 'DSH') : state.title || '对话'
+    if (list) startListPolling()
+    else stopListPolling()
   }
 
   function enterArchive() {
@@ -262,10 +279,36 @@
     loadList()
   }
 
-  async function api(path, options = {}) {
+  /* 连续两次请求失败才提示断线，避免网络抖动误报。 */
+let connFailures = 0
+function setConn(ok) {
+  connFailures = ok ? 0 : connFailures + 1
+  const bar = document.getElementById('conn')
+  if (bar !== null) bar.hidden = connFailures < 2
+}
+
+function draftKey(sessionId) { return `dshm.draft.${sessionId}` }
+function saveDraft(text) {
+  if (!state.sessionId) return
+  try {
+    if (text === '') localStorage.removeItem(draftKey(state.sessionId))
+    else localStorage.setItem(draftKey(state.sessionId), text)
+  } catch { /* 隐私模式/配额满：忽略 */ }
+}
+function loadDraft(sessionId) {
+  try { return localStorage.getItem(draftKey(sessionId)) ?? '' } catch { return '' }
+}
+async function api(path, options = {}) {
     const headers = { 'content-type': 'application/json' }
     if (state.token) headers['X-Dsh-Device-Credential'] = state.token
-    const res = await fetch(API + path, { ...options, headers: { ...headers, ...(options.headers || {}) } })
+    let res
+  try {
+    res = await fetch(API + path, { ...options, headers: { ...headers, ...(options.headers || {}) } })
+    setConn(true)
+  } catch (error) {
+    setConn(false)
+    throw error
+  }
     if (res.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
       state.token = ''
@@ -735,26 +778,154 @@
     return parts[parts.length - 1] || cwd
   }
 
+  /* ── 未读：记住每个会话上次打开时的时间戳 ───────────────────── */
+  function seenKey(id) { return `dshm.seen.${id}` }
+  function markSeen(id, at) {
+    try { localStorage.setItem(seenKey(id), String(at ?? Date.now())) } catch { /* 忽略 */ }
+  }
+  function isUnread(s) {
+    if (s.running) return false
+    let seen = 0
+    try { seen = Number(localStorage.getItem(seenKey(s.sessionId)) ?? 0) } catch { seen = 0 }
+    return seen > 0 && typeof s.updatedAt === 'number' && s.updatedAt > seen + 1000
+  }
+
+  /** 代码块加复制按钮；图片点击放大。渲染后统一挂一次，避免改渲染模板。 */
+  function decorateMessages() {
+    for (const pre of el.messages.querySelectorAll('pre')) {
+      if (pre.querySelector('.code-copy') !== null) continue
+      pre.style.position = 'relative'
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'code-copy'
+      button.textContent = '复制'
+      button.addEventListener('click', () => {
+        const text = pre.querySelector('code')?.innerText ?? pre.innerText
+        const done = () => { button.textContent = '已复制'; setTimeout(() => { button.textContent = '复制' }, 1200) }
+        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback)
+        else fallback()
+        function fallback() {
+          const area = document.createElement('textarea')
+          area.value = text
+          area.style.position = 'fixed'
+          area.style.opacity = '0'
+          document.body.appendChild(area)
+          area.select()
+          try { document.execCommand('copy'); done() } catch { /* 忽略 */ }
+          area.remove()
+        }
+      })
+      pre.appendChild(button)
+    }
+    for (const img of el.messages.querySelectorAll('img')) {
+      if (img.dataset.zoom === '1') continue
+      img.dataset.zoom = '1'
+      img.style.cursor = 'zoom-in'
+      img.addEventListener('click', () => {
+        if (el.lightbox === null || el.lightboxImg === null) return
+        el.lightboxImg.src = img.src
+        el.lightbox.hidden = false
+      })
+    }
+  }
+  /* ── 重命名：点标题（对话页）或长按会话行（列表页）─────────── */
+  let renamingId = null
+  function openRename(sessionId, title) {
+    if (!sessionId) return
+    renamingId = sessionId
+    el.renameInput.value = title || ''
+    el.renameSheet.hidden = false
+    setTimeout(() => el.renameInput.focus(), 50)
+  }
+  async function saveRename() {
+    const title = el.renameInput.value.trim()
+    if (!renamingId || title === '') { el.renameSheet.hidden = true; return }
+    const target = renamingId
+    el.renameSheet.hidden = true
+    try {
+      await api('/session/rename', { method: 'POST', body: JSON.stringify({ sessionId: target, title }) })
+      if (state.sessionId === target) {
+        state.title = title
+        el.title.textContent = title
+      }
+      await loadList()
+    } catch (error) {
+      el.hint.textContent = `改名失败：${error.message}`
+    }
+  }
+  /* 新建会话：落在最近用过的工作区；手机上没有目录选择器，先按最近的来。 */
+  async function createSession() {
+    const cwd = state.sessions.find((s) => typeof s.cwd === 'string' && s.cwd !== '')?.cwd
+    el.newSession.disabled = true
+    try {
+      const body = await api('/session/new', { method: 'POST', body: JSON.stringify(cwd ? { cwd } : {}) })
+      await loadList()
+      if (typeof body.sessionId === 'string') await openSession(body.sessionId, '新会话')
+    } catch (error) {
+      el.hint.textContent = `新建失败：${error.message}`
+    } finally {
+      el.newSession.disabled = false
+    }
+  }
   function sessionRow(s) {
     const li = document.createElement('li')
     li.dataset.id = s.sessionId
-    const preview = s.lastMessage?.text ? s.lastMessage.text.replace(/[#*`>\s]+/g, ' ').slice(0, 60) : ''
+    // 预览会把 markdown 表格/标题的符号带进来，先洗一遍再截断。
+    const rawPreview = s.lastMessage?.text ?? ''
+    const preview = rawPreview
+      ? rawPreview
+          .replace(/\|/g, ' ')
+          .replace(/-{2,}/g, ' ')
+          .replace(/[#*`>\\[\\]]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60)
+      : ''
     li.innerHTML = `
-      <div class="s-title">${escapeHtml(s.title || '未命名会话')}</div>
+      <div class="s-title">${escapeHtml(s.title || '未命名会话')}${isUnread(s) ? '<span class="s-unread"></span>' : ''}</div>
       <div class="s-meta">
         ${s.running ? '<span class="dot"></span><span>运行中</span>' : ''}
         <span>${withAgo(relative(s.updatedAt))}</span>
       </div>
       ${preview ? `<div class="s-preview">${escapeHtml(preview)}</div>` : ''}`
-    li.addEventListener('click', () => openSession(s.sessionId, s.title))
+    // 长按会话行 → 重命名（普通点击仍然是进入会话）
+    let pressTimer = null
+    let longPressed = false
+    li.addEventListener('pointerdown', () => {
+      longPressed = false
+      pressTimer = setTimeout(() => {
+        longPressed = true
+        openRename(s.sessionId, s.title)
+      }, 550)
+    })
+    const clearPress = () => { if (pressTimer !== null) { clearTimeout(pressTimer); pressTimer = null } }
+    li.addEventListener('pointerup', clearPress)
+    li.addEventListener('pointercancel', clearPress)
+    li.addEventListener('pointermove', clearPress)
+    li.addEventListener('click', () => {
+      if (longPressed) { longPressed = false; return }
+      openSession(s.sessionId, s.title)
+    })
     return li
   }
 
   /** Group by workspace the way the desktop sidebar does; newest workspace open. */
   function renderSessionRows(items) {
+    state.sessions = Array.isArray(items) ? items : []
     el.sessions.innerHTML = ''
+    const query = String(state.search ?? '').trim().toLowerCase()
+    const visible = query === ''
+      ? items
+      : items.filter((s) => `${s.title ?? ''} ${s.lastMessage?.text ?? ''}`.toLowerCase().includes(query))
+    if (visible.length === 0) {
+      const empty = document.createElement('li')
+      empty.className = 'hint'
+      empty.textContent = query === '' ? '没有会话' : `没有匹配「${state.search}」的会话`
+      el.sessions.appendChild(empty)
+      return
+    }
     const groups = new Map()
-    for (const s of items) {
+    for (const s of visible) {
       const key = typeof s.cwd === 'string' && s.cwd !== '' ? s.cwd : '未分组'
       if (!groups.has(key)) groups.set(key, [])
       groups.get(key).push(s)
@@ -814,8 +985,8 @@
     }
   }
 
-  async function loadList() {
-    el.hint.textContent = '加载中…'
+  async function loadList(quiet = false) {
+    if (!quiet) el.hint.textContent = '加载中…'
     if (!state.archivedView) {
       const cached = readListCache()
       if (cached !== null && cached.length > 0) {
@@ -882,14 +1053,35 @@
         && !archivedIds.has(s.sessionId))
       state.archivedCount = archived.length
       updateArchiveButton()
-      el.hint.textContent = items.length === 0 ? '还没有会话' : ''
+      const signature = items.map((s) => `${s.sessionId}:${s.running ? 1 : 0}:${s.updatedAt}:${s.title}`).join('|')
+      const scroll = el.list.scrollTop
+      const changed = signature !== state.listSignature
+      state.listSignature = signature
+      if (quiet && !changed) return
       renderSessionRows(items)
       writeListCache(items)
+      if (quiet) el.list.scrollTop = scroll
+      el.hint.textContent = items.length === 0 ? '还没有会话' : ''
     } catch (error) {
       if (error.message !== 'unauthorized') el.hint.textContent = `加载失败：${error.message}`
     }
   }
 
+  /** 列表页每 5 秒静默拉一次，用于同步「运行中 / 已完成 / 标题」等状态。 */
+  function startListPolling() {
+    if (state.listTimer !== null) return
+    state.listTimer = setInterval(() => {
+      if (state.sessionId !== null || state.archivedView) return
+      if (document.hidden) return
+      void loadList(true)
+    }, 5000)
+  }
+
+  function stopListPolling() {
+    if (state.listTimer === null) return
+    clearInterval(state.listTimer)
+    state.listTimer = null
+  }
   function updateArchiveButton() {
     if (!el.arch) return
     el.arch.hidden = state.archivedView || !state.archivedCount
@@ -1007,7 +1199,9 @@
         if (m.text) blocks.push({ kind: 'user', html: `<div class="msg user"><div class="text">${escapeHtml(m.text)}</div></div>`, time: m.time })
         continue
       }
-      if (m.text) {
+      // 宿主会把同一条回复同时放进 `text`（整段）和 `blocks`（分块）。两边都渲染就会重复一遍。
+      const hasTextBlock = (m.blocks || []).some((block) => block.type === 'text' && block.text)
+      if (m.text && !hasTextBlock) {
         flushTools()
         blocks.push({ kind: 'assistant', html: `<div class="msg assistant"><div class="text">${markdown(m.text)}</div></div>`, time: m.time })
       }
@@ -1044,9 +1238,23 @@
       return `${block.html}<div class="meta ${block.kind}">${meta.join(' · ')}</div>`
     })
 
-    const nearBottom = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 80
+    // 首屏落到底部；之后只在「用户本来就在底部」时跟随，避免打断翻看历史。
+    // 注意：消息容器本身不滚动，滚的是整个文档。
+    const first = state.messagesRendered !== true
+    // 真正的滚动容器是 main#view-chat（overflow-y:auto），不是 #messages。
+    const scroller = el.chat ?? el.messages
+    const nearBottom = first || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
     el.messages.innerHTML = html.join('')
-    if (nearBottom) el.messages.scrollTop = el.messages.scrollHeight
+    state.messagesRendered = true
+    decorateMessages()
+    if (nearBottom) {
+      const toBottom = () => { scroller.scrollTop = scroller.scrollHeight }
+      toBottom()
+      requestAnimationFrame(toBottom)
+      // 图片、代码块、字体在布局后还会继续长高，首屏多补几次直到稳定
+      const delays = first ? [80, 200, 450, 900] : [120]
+      for (const delay of delays) window.setTimeout(toBottom, delay)
+    }
   }
 
   function formatElapsed(ms) {
@@ -1066,7 +1274,7 @@
     if (running === state.running) return
     state.running = running
     syncSendButton()
-    if (running) startPolling(2500)
+    if (running) startPolling(1200)
     if (running) {
       if (state.runStart === 0) state.runStart = state.lastUserAt || Date.now()
       state.runSeen = true
@@ -1091,6 +1299,17 @@
       const body = await api('/monitor')
       const item = (body.items || []).find((entry) => entry.sessionId === state.sessionId)
       markRunning(item !== undefined && item.running === true)
+      // 隧道下 SSE 不可用，排队项只能靠这条轮询补；宿主没这个接口时静默忽略。
+      if (item !== undefined && (item.running === true || state.queueItems.length > 0)) {
+        api(`/session/queue?sessionId=${encodeURIComponent(state.sessionId)}`)
+          .then((body) => {
+            const items = Array.isArray(body.items) ? body.items : []
+            if (items.length === 0 && state.queueItems.length === 0) return
+            state.queueItems = items
+            renderQueue()
+          })
+          .catch(() => {})
+      }
       const card = item?.pendingCard ?? null
       if (card !== null && String(card.type || '').startsWith('question/')) renderQuestion(card)
       else if (state.question === null) renderQuestion(null)
@@ -1173,14 +1392,22 @@
     }
     const incoming = body.items || []
     if (incremental) {
-      const fresh = incoming.filter((item) => typeof item.seq === 'number' && item.seq > state.lastSeq)
+      // 用 seq 去重：宿主返回的条目顺序不保证严格递增，重复的 seq 会让同一条回复出现两次。
+      const known = new Set(state.items.map((item) => item.seq))
+      const fresh = incoming.filter((item) => typeof item.seq === 'number' && item.seq > state.lastSeq && !known.has(item.seq))
       if (fresh.length === 0) return
       state.items = [...state.items, ...fresh].slice(-300)
     } else {
-      state.items = incoming
+      // 全量重载也要按 seq 去重，避免宿主重复投递同一条事件。
+      const bySeq = new Map()
+      for (const item of incoming) {
+        if (typeof item.seq === 'number') bySeq.set(item.seq, item)
+        else bySeq.set(`id:${item.id}`, item)
+      }
+      state.items = [...bySeq.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
     }
-    const last = state.items[state.items.length - 1]
-    if (last !== undefined && typeof last.seq === 'number') state.lastSeq = last.seq
+    const maxSeq = state.items.reduce((max, item) => (typeof item.seq === 'number' && item.seq > max ? item.seq : max), state.lastSeq ?? 0)
+    state.lastSeq = maxSeq
     syncPermission(state.items)
     renderMessages(state.items)
   }
@@ -1196,6 +1423,7 @@
             current: match[1],
             available: match[2].split(',').map((name) => name.trim()).filter((name) => name !== ''),
           }
+          state.permissionAt = Date.now()
           syncPermChip()
         }
         break
@@ -1245,21 +1473,73 @@
         body: JSON.stringify({ sessionId: state.sessionId, content: [{ type: 'text', text: `/permission ${name}` }] }),
       })
       el.permSheet.hidden = true
+      // 先在本地记下，胶囊立刻更新；随后再拉一次消息以拿到宿主原话。
+      state.permission = { ...(state.permission ?? { available: [] }), current: name }
+      state.permissionAt = Date.now()
+      syncPermChip()
       el.hint.textContent = `已切换：${PERMISSION_LABELS[name] ?? name}`
-      window.setTimeout(() => loadMessages().catch(() => {}), 800)
+      window.setTimeout(() => loadMessages(true).catch(() => {}), 800)
     } catch (error) {
       el.hint.textContent = `切换失败：${error.message}`
     }
   }
 
-  function openPermSheet() {
+  /**
+   * 权限模式只以「命令输出」的形式存在，历史里没有这条记录时就查不到。
+   * 所以用户点开面板时主动问一次宿主：发 `/permission`（无参数＝只读查询）。
+   */
+  async function fetchPermission() {
     if (state.sessionId === null) return
-    renderPermList()
-    el.permSheet.hidden = false
+    el.permList.textContent = '正在读取当前权限…'
+    try {
+      await api('/session/send', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: state.sessionId, content: [{ type: 'text', text: '/permission' }] }),
+      })
+    } catch (error) {
+      el.permList.textContent = `读取失败：${error.message}`
+      return
+    }
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      await loadMessages(true).catch(() => {})
+      if (state.permission !== null) {
+        renderPermList()
+        return
+      }
+    }
+    el.permList.textContent = '没读到权限模式（会话可能在运行，稍后再试）'
   }
 
+  function openPermSheet() {
+    if (state.sessionId === null) return
+    el.permSheet.hidden = false
+    // 电脑上也能改权限，手机看不到那条改动，所以每次打开时按 TTL 重新问一次。
+    const stale = state.permissionAt === 0 || Date.now() - state.permissionAt > 60_000
+    if (state.permission === null || stale) {
+      void fetchPermission()
+      return
+    }
+    renderPermList()
+  }
 
   /** One debounced refresh per window, no matter how many frames arrive. */
+  /** 翻上去之后给一个回到最新的入口；贴底时自动隐藏。 */
+  function wireToBottom() {
+    const button = $('to-bottom')
+    if (button === null) return
+    const scroller = el.chat ?? el.messages
+    const sync = () => {
+      const away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 400
+      button.hidden = !away
+    }
+    scroller.addEventListener('scroll', sync, { passive: true })
+    button.addEventListener('click', () => {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
+      button.hidden = true
+    })
+    sync()
+  }
   function scheduleRefresh(delay) {
     if (state.refreshTimer !== null) return
     state.refreshTimer = setTimeout(() => {
@@ -1432,9 +1712,11 @@
     }
   }
 
+  /** 宿主排队项的形状：{ id, placement, message: { id, content: [{type:'text', text}] } } */
   function queueText(item) {
-    const fromContent = Array.isArray(item.content)
-      ? (item.content.find((block) => block.type === 'text')?.text ?? '')
+    const blocks = item.content ?? item.message?.content
+    const fromContent = Array.isArray(blocks)
+      ? (blocks.find((block) => block.type === 'text')?.text ?? '')
       : ''
     return String(item.text ?? item.preview ?? fromContent)
   }
@@ -1558,16 +1840,21 @@
     state.streamCtl = null
     state.streamFailures += 1
     startPolling(2500)
-    const delay = Math.min(8000, 1000 * state.streamFailures)
+    // 旧通道（隧道不支持 SSE）会一直 501：连续失败 5 次就停，别每 8 秒打一次空枪。
+    // 切回前台或重新进会话时会重新尝试（见 visibilitychange / openSession）。
+    if (state.streamFailures >= 5) return
+    const delay = Math.min(30_000, 1000 * state.streamFailures)
     setTimeout(() => {
       if (state.sessionId !== null) void connectStream()
     }, delay)
   }
 
   async function openSession(sessionId, title) {
+    if (sessionId !== state.sessionId) markSeen(state.sessionId, Date.now())
     state.sessionId = sessionId
     state.lastSeq = null
     state.items = []
+    state.messagesRendered = false
     state.queueItems = []
     renderQuestion(null)
     renderQueue()
@@ -1575,6 +1862,8 @@
     state.title = title || ''
     state.lastUserAt = 0
     setView('chat')
+    el.input.value = loadDraft(sessionId)
+    syncSendButton()
     el.messages.innerHTML = '<div class="hint">加载中…</div>'
     try {
       await loadMessages()
@@ -1588,6 +1877,7 @@
   }
 
   function backToList() {
+    markSeen(state.sessionId, Date.now())
     state.queueItems = []
     renderQueue()
     renderApproval(null)
@@ -1654,6 +1944,7 @@
 
   async function flushSend(content, text, mode) {
     el.input.value = ''
+    saveDraft('')
     el.input.style.height = 'auto'
     hideSuggest()
     el.send.disabled = true
@@ -1796,6 +2087,24 @@
     }
   }
 
+  wireToBottom()
+  el.title.addEventListener('click', () => {
+    if (state.sessionId) openRename(state.sessionId, state.title)
+  })
+  el.renameSave?.addEventListener('click', () => void saveRename())
+  el.renameCancel?.addEventListener('click', () => { el.renameSheet.hidden = true })
+  el.renameInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); void saveRename() }
+  })
+
+  el.newSession?.addEventListener('click', () => void createSession())
+  el.lightbox?.addEventListener('click', () => { el.lightbox.hidden = true })
+  if (el.search !== null) {
+    el.search.addEventListener('input', () => {
+      state.search = el.search.value
+      renderSessionRows(state.sessions)
+    })
+  }
   el.back.addEventListener('click', backToList)
   el.refresh.addEventListener('click', () => (state.sessionId ? loadMessages() : loadList()))
   el.sendQueue.addEventListener('click', () => {
@@ -1851,10 +2160,19 @@
   el.sound.addEventListener('click', toggleSound)
   syncSoundButton()
   document.addEventListener('pointerdown', unlockAudio, { once: true, capture: true })
+  // 息屏/切后台回来：定时器已被暂停，水位可能落后很多，立刻补齐一次。
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return
     document.title = 'DSH 手机版'
-    if (state.sessionId !== null) void loadModels(true)
+    if (state.sessionId === null) {
+      void loadList(true)
+      return
+    }
+    // 会话里：先补消息（afterSeq 落后太多时服务器会要求全量重同步），再补监视器与模型/权限。
+    void loadMessages().catch(() => {})
+    void pollMonitor().catch(() => {})
+    void loadModels(true)
+    if (state.permissionAt !== 0 && Date.now() - state.permissionAt > 60_000) void fetchPermission()
   })
   el.apAllow.addEventListener('click', () => { void respondApproval('allowed-once') })
   el.apDeny.addEventListener('click', () => { void respondApproval('rejected') })
@@ -1869,6 +2187,7 @@
     else void send()
   })
   el.input.addEventListener('input', () => {
+    saveDraft(el.input.value)
     el.input.style.height = 'auto'
     el.input.style.height = `${Math.min(el.input.scrollHeight, 140)}px`
     const caret = el.input.selectionStart ?? el.input.value.length

@@ -17,19 +17,26 @@
     <button class="icon" id="back" hidden aria-label="返回">‹</button>
     <div class="title" id="title">DSH</div>
     <button class="chip" id="arch" hidden>归档</button>
+    <button class="icon" id="new-session" aria-label="新建会话">＋</button>
     <button class="icon" id="sound" aria-label="提示音">🔔</button>
     <button class="icon" id="refresh" aria-label="刷新">⟳</button>
   </header>
 
   <main id="view-list" class="view">
+    <div class="conn" id="conn" hidden>连接中断，正在重试…</div>
     <div class="wxhint" id="wxhint" hidden>微信内打开：点右上角「···」→「在浏览器打开」，体验更好。</div>
+    <div class="searchbar"><input id="search" class="search" type="search" placeholder="搜索会话" autocomplete="off" /></div>
     <div class="hint" id="list-hint">加载中…</div>
     <ul id="sessions"></ul>
+    <div id="icp" class="icp"><a href="https://beian.miit.gov.cn" target="_blank" rel="noopener">蜀ICP备2026076137号</a></div>
   </main>
 
   <main id="view-chat" class="view" hidden>
+    <button id="to-bottom" type="button" class="to-bottom" hidden aria-label="回到最新">↓</button>
     <div id="messages" class="messages"></div>
   </main>
+
+  <div id="lightbox" class="lightbox" hidden><img id="lightbox-img" alt="" /></div>
 
   <div id="approval" class="approval" hidden>
     <div class="ap-head">
@@ -74,6 +81,7 @@
         <button id="send" type="submit" aria-label="发送">↑</button>
       </div>
     </div>
+
   </form>
 
   <input id="file-input" type="file" accept="image/*" hidden>
@@ -119,6 +127,16 @@
       <div class="send-mode-actions">
         <button type="button" id="queue-save" class="primary">保存</button>
         <button type="button" id="queue-cancel" class="ghost">取消</button>
+      </div>
+    </div>
+  </div>
+  <div id="rename-sheet" class="sheet" hidden>
+    <div class="card">
+      <h2>重命名会话</h2>
+      <input id="rename-input" class="search" type="text" placeholder="会话名称" autocomplete="off" />
+      <div class="send-mode-actions">
+        <button type="button" id="rename-save" class="primary">保存</button>
+        <button type="button" id="rename-cancel" class="ghost">取消</button>
       </div>
     </div>
   </div>

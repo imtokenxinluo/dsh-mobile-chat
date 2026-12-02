@@ -730,3 +730,286 @@ body {
   /* 手机上没有横向滚动条，代码块直接折行更实用 */
   .msg .text pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
+/* 备案号：只在列表页底部展示 */
+.icp { padding: 18px 12px 28px; text-align: center; font-size: 12px; color: var(--muted); }
+.icp[hidden] { display: none; }
+.icp a { color: var(--muted); text-decoration: none; }
+
+/* 长会话翻上去后的「回到最新」 */
+.to-bottom {
+  position: fixed;
+  right: 16px;
+  bottom: calc(180px + env(safe-area-inset-bottom));
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font-size: 18px;
+  line-height: 1;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
+}
+.to-bottom[hidden] { display: none; }
+
+/* 会话搜索 */
+.searchbar { padding: 10px 12px 2px; }
+.search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font: inherit;
+  font-size: 15px;
+}
+.search::placeholder { color: var(--muted); }
+
+/* 断线提示 */
+.conn {
+  margin: 8px 12px 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fff4e5;
+  color: #8a4b00;
+  font-size: 13px;
+}
+.conn[hidden] { display: none; }
+@media (prefers-color-scheme: dark) {
+  .conn { background: #3a2a12; color: #f0c07a; }
+}
+
+/* 代码块复制按钮 */
+.code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--muted);
+  font-size: 12px;
+  opacity: 0.9;
+}
+.code-copy:active { opacity: 1; }
+
+/* 图片放大 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 88%);
+}
+.lightbox[hidden] { display: none; }
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+
+/* 未读小圆点 */
+.s-unread {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #2f7bf5;
+  vertical-align: middle;
+}
+/* 录音中的语音按钮 */
+.model-chip.recording {
+  background: #e5484d;
+  color: #fff;
+  border-color: #e5484d;
+  animation: mic-pulse 1.4s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+/* ── 语音输入（WorkBuddy 风格）────────────────────────────── */
+.mic-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.mic-btn.recording {
+  background: #e5484d;
+  color: #fff;
+  animation: mic-pulse 1.3s ease-in-out infinite;
+}
+
+.voice-live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  min-height: 44px;
+}
+.voice-live[hidden] { display: none; }
+
+.voice-live .waves {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  flex: 0 0 auto;
+}
+.voice-live .waves i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: #e5484d;
+  animation: wave 0.9s ease-in-out infinite;
+}
+.voice-live .waves i:nth-child(1) { height: 8px;  animation-delay: 0s; }
+.voice-live .waves i:nth-child(2) { height: 16px; animation-delay: 0.12s; }
+.voice-live .waves i:nth-child(3) { height: 22px; animation-delay: 0.24s; }
+.voice-live .waves i:nth-child(4) { height: 14px; animation-delay: 0.36s; }
+.voice-live .waves i:nth-child(5) { height: 9px;  animation-delay: 0.48s; }
+
+@keyframes wave {
+  0%, 100% { transform: scaleY(0.45); }
+  50%      { transform: scaleY(1); }
+}
+
+.voice-live .voice-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-live .voice-text:empty::after {
+  content: '请说话…';
+  color: var(--muted);
+}
+
+.voice-cancel {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-elev);
+  color: var(--muted);
+  font-size: 14px;
+}
+/* 输入框内的语音提示 */
+.voice-note {
+  margin: 2px 4px 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  background: #fff4e5;
+  color: #8a4b00;
+}
+.voice-note[hidden] { display: none; }
+.voice-note[data-tone='error'] { background: #fdecea; color: #a4262c; }
+@media (prefers-color-scheme: dark) {
+  .voice-note { background: #3a2a12; color: #f0c07a; }
+  .voice-note[data-tone='error'] { background: #3a1d1f; color: #f19b9b; }
+}
+
+/* 语音 / 文字模式切换 */
+.mode-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 2px;
+}
+.mode-tab {
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+}
+.mode-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* 语音模式的大按钮 */
+.voice-big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 18px 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font: inherit;
+}
+.voice-big-icon { font-size: 26px; }
+.voice-big-label { font-size: 13px; color: var(--muted); }
+.voice-big.recording {
+  border-style: solid;
+  border-color: #e5484d;
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+}
+.voice-big.recording .voice-big-label { color: #e5484d; }
+
+/* ── WorkBuddy 风格的语音按钮（输入框左下角小图标）──────────── */
+.voice-toggle {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.voice-toggle:active { background: var(--border); }
+
+.voice-glyph { display: flex; align-items: center; gap: 2px; height: 14px; }
+.voice-glyph i {
+  display: block;
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.voice-glyph i:nth-child(1) { height: 6px; }
+.voice-glyph i:nth-child(2) { height: 12px; }
+.voice-glyph i:nth-child(3) { height: 8px; }
+
+/* 录音中：图标变红 + 跳动 */
+.voice-toggle.recording { color: #e5484d; }
+.voice-toggle.recording .voice-glyph i { animation: wave 0.9s ease-in-out infinite; }
+.voice-toggle.recording .voice-glyph i:nth-child(2) { animation-delay: 0.15s; }
+.voice-toggle.recording .voice-glyph i:nth-child(3) { animation-delay: 0.3s; }
+
+/* 语音模式下输入框的提示态 */
+.composer-card.listening {
+  border-color: #e5484d;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #e5484d 22%, transparent);
+}
