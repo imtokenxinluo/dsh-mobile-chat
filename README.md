@@ -30,6 +30,12 @@
 **自己买、自己实名，账号和数据都归你。** 阿里云、腾讯云、其他家的都可以，
 本插件不绑定任何厂商。
 
+如果正好要在阿里云买，可以用这个链接（轻量应用服务器活动）：
+
+<https://www.aliyun.com/activity/ecs/clawdbot?userCode=a4q4yj8e>
+
+> 价格不变，我会拿到一点返佣；不用这个链接也完全没问题。
+
 > 部署方法见 [dsh-mobile-relay](https://github.com/imtokenxinluo/dsh-mobile-relay) 的 README。
 
 ## 前提
