@@ -839,10 +839,18 @@ async function api(path, options = {}) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'code-copy'
-      button.textContent = '复制'
+      button.setAttribute('aria-label', '复制代码')
+      button.innerHTML = "<svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><rect x=\"5.5\" y=\"5.5\" width=\"8\" height=\"8\" rx=\"1.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"/><path d=\"M10.5 3.4A1.9 1.9 0 0 0 8.9 2.5H4.1A1.6 1.6 0 0 0 2.5 4.1v4.8c0 .7.4 1.3 1 1.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg>"
       button.addEventListener('click', () => {
         const text = pre.querySelector('code')?.innerText ?? pre.innerText
-        const done = () => { button.textContent = '已复制'; setTimeout(() => { button.textContent = '复制' }, 1200) }
+        const done = () => {
+          button.innerHTML = "<svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M3.2 8.6l3 3 6.6-7\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+          button.classList.add('done')
+          setTimeout(() => {
+            button.innerHTML = "<svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><rect x=\"5.5\" y=\"5.5\" width=\"8\" height=\"8\" rx=\"1.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"/><path d=\"M10.5 3.4A1.9 1.9 0 0 0 8.9 2.5H4.1A1.6 1.6 0 0 0 2.5 4.1v4.8c0 .7.4 1.3 1 1.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg>"
+            button.classList.remove('done')
+          }, 1200)
+        }
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback)
         else fallback()
         function fallback() {
@@ -1343,13 +1351,38 @@ async function api(path, options = {}) {
     el.runtime.textContent = formatElapsed(elapsed)
   }
 
+  /* ── 屏幕常亮 ──────────────────────────────────────────────
+     跑任务时申请 Wake Lock，免得手机自动熄屏把轮询冻结；
+     任务结束或页面不可见时释放。手动锁屏仍然会断（Web 限制）。 */
+  let wakeLock = null
+
+  async function acquireWakeLock() {
+    if (wakeLock !== null) return
+    if (!('wakeLock' in navigator) || typeof navigator.wakeLock?.request !== 'function') return
+    try {
+      wakeLock = await navigator.wakeLock.request('screen')
+      wakeLock.addEventListener('release', () => { wakeLock = null })
+    } catch {
+      wakeLock = null
+    }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock === null) return
+    const lock = wakeLock
+    wakeLock = null
+    try { void lock.release() } catch { /* 已释放 */ }
+  }
+
   function markRunning(running, options = {}) {
     // 不在会话页（比如刚点了返回）就不要触发完成提示音
-    if (running === false && state.sessionId === null) { state.running = false; state.runSeen = false; return }
+    if (running === false && state.sessionId === null) { state.running = false; state.runSeen = false; releaseWakeLock(); return }
     if (running === state.running) return
     state.running = running
     syncSendButton()
+    if (running) void acquireWakeLock()
     if (running) startPolling(1200)
+    if (!running) releaseWakeLock()
     if (running) {
       if (state.runStart === 0) state.runStart = state.lastUserAt || Date.now()
       state.runSeen = true
@@ -2354,6 +2387,8 @@ async function api(path, options = {}) {
   document.addEventListener('pointerdown', unlockAudio, { once: true, capture: true })
   // 息屏/切后台回来：定时器已被暂停，水位可能落后很多，立刻补齐一次。
   document.addEventListener('visibilitychange', () => {
+    // 切回前台：还在跑就重新申请屏幕常亮
+    if (document.visibilityState === 'visible' && state.running) void acquireWakeLock()
     if (document.hidden) return
     document.title = 'DSH 手机版'
     if (state.sessionId === null) {

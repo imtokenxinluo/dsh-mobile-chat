@@ -810,7 +810,12 @@ body {
   position: absolute;
   top: 6px;
   right: 6px;
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--bg-elev);
@@ -819,6 +824,7 @@ body {
   opacity: 0.9;
 }
 .code-copy:active { opacity: 1; }
+.code-copy.done { color: #2f9e44; border-color: color-mix(in srgb, #2f9e44 45%, transparent); }
 
 /* 图片放大 */
 .lightbox {
