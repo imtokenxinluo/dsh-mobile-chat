@@ -638,6 +638,10 @@ body {
 /* 提问卡：agent 反问时手机也要能回答 */
 .question {
   flex: 0 0 auto;
+  /* 问题多的时候面板自己滚动，别把「提交」顶出屏幕 */
+  max-height: 46vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   margin: 0 10px 6px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));

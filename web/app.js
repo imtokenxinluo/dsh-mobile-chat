@@ -1842,6 +1842,7 @@ async function api(path, options = {}) {
             state.questionAnswers[question.id] = value
             for (const sibling of row.querySelectorAll('.q-option')) sibling.classList.remove('selected')
             button.classList.add('selected')
+            syncQuestionSubmit()
           })
           row.appendChild(button)
         }
@@ -1851,13 +1852,28 @@ async function api(path, options = {}) {
         input.type = 'text'
         input.className = 'q-custom'
         input.placeholder = '输入回答…'
-        input.addEventListener('input', () => { state.questionAnswers[question.id] = input.value })
+        input.addEventListener('input', () => {
+          state.questionAnswers[question.id] = input.value
+          syncQuestionSubmit()
+        })
         box.appendChild(input)
       }
       el.qBody.appendChild(box)
     }
     el.qSubmit.textContent = isPlanReview ? '确认' : '提交'
     el.question.hidden = false
+    syncQuestionSubmit()
+    // 键盘弹出时面板可能被顶到屏幕外，滚一下保证看得见
+    requestAnimationFrame(() => {
+      try { el.question.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) } catch { /* 老浏览器忽略 */ }
+    })
+  }
+
+  /** 没选任何答案就禁用提交，别让人点了没反应 */
+  function syncQuestionSubmit() {
+    if (!el.qSubmit) return
+    const hasAnswer = Object.values(state.questionAnswers ?? {}).some((value) => String(value ?? '').trim() !== '')
+    el.qSubmit.disabled = !hasAnswer
   }
 
   async function submitQuestion() {
