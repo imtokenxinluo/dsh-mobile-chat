@@ -1448,9 +1448,20 @@ async function api(path, options = {}) {
 
   async function respondApproval(outcome) {
     const card = state.pendingCard
-    if (card === null) return
+    if (card === null) {
+      // 面板还在但状态被清空过：别静默吞掉点击
+      el.apBody.textContent = '这张卡片已经过期，正在刷新…'
+      await loadMessages().catch(() => {})
+      void pollMonitor()
+      return
+    }
+    const allowText = el.apAllow.textContent
+    const denyText = el.apDeny.textContent
     el.apAllow.disabled = true
     el.apDeny.disabled = true
+    // 立刻给反馈：手机上点了没动静最容易被当成「坏了」
+    if (outcome === 'rejected') el.apDeny.textContent = '处理中…'
+    else el.apAllow.textContent = '处理中…'
     try {
       await api('/approval/respond', {
         method: 'POST',
@@ -1468,8 +1479,11 @@ async function api(path, options = {}) {
     } finally {
       el.apAllow.disabled = false
       el.apDeny.disabled = false
+      el.apAllow.textContent = allowText
+      el.apDeny.textContent = denyText
     }
   }
+
 
   function startMonitor() {
     stopMonitor()
@@ -2418,6 +2432,13 @@ async function api(path, options = {}) {
     if (state.permissionAt !== 0 && Date.now() - state.permissionAt > 60_000) void fetchPermission()
   })
   el.apAllow.addEventListener('click', () => { void respondApproval('allowed-once') })
+  // 兜底：元素级监听若因初始化顺序丢失，这里仍能接住点击
+  document.addEventListener('click', (event) => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    if (target.closest('#ap-allow')) void respondApproval('allowed-once')
+    else if (target.closest('#ap-deny')) void respondApproval('rejected')
+  }, true)
   el.apDeny.addEventListener('click', () => { void respondApproval('rejected') })
   el.arch.addEventListener('click', () => {
     if (state.archivedView) leaveArchive()

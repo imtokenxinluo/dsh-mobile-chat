@@ -409,6 +409,7 @@ body {
 }
 .approval[hidden] { display: none; }
 .ap-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ap-allow, .ap-deny { touch-action: manipulation; }
 .ap-title { font-size: 13px; font-weight: 600; color: #b7791f; }
 .ap-tool { font-size: 12px; color: var(--muted); }
 .ap-body {
