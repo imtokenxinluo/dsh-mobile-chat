@@ -1059,3 +1059,10 @@ body {
   font-size: 12.5px;
 }
 .older-more:active { background: var(--border); }
+
+/* 没选答案就点提交 */
+.question #q-submit.need-answer {
+  background: #fff1f0;
+  color: #c92a2a;
+  border-color: #ffa8a8;
+}

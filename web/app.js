@@ -1898,7 +1898,16 @@ async function api(path, options = {}) {
       selected: state.questionAnswers[question.id] ?? '',
     })).filter((entry) => entry.selected !== '')
     if (answers.length === 0) {
+      // 只改标题在手机上容易被忽略：直接改按钮文字并震一下
       el.qHead.textContent = '先选一个或填一句'
+      const label = el.qSubmit.textContent
+      el.qSubmit.textContent = '请先选择'
+      el.qSubmit.classList.add('need-answer')
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(60)
+      window.setTimeout(() => {
+        el.qSubmit.textContent = label
+        el.qSubmit.classList.remove('need-answer')
+      }, 1400)
       return
     }
     try {
