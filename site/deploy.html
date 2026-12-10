@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>部署向导 · DSH 手机版</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --fg: #1d2129; --muted: #86909c;
+    --line: #e5e6eb; --accent: #3b6cf6; --ok: #1f9d55; --warn: #b7791f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 20px 80px; }
+  a.back { color: var(--muted); text-decoration: none; font-size: 14px; }
+  h1 { font-size: 24px; margin: 18px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 15px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .hint { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+  input[type=text], select {
+    width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px;
+    font: inherit; font-size: 15px; background: #fff; color: var(--fg);
+  }
+  input:focus, select:focus { outline: 2px solid rgba(59,108,246,0.25); border-color: var(--accent); }
+  .row { margin-bottom: 16px; }
+  .row:last-child { margin-bottom: 0; }
+  .choice { display: flex; gap: 10px; flex-wrap: wrap; }
+  .choice label {
+    flex: 1 1 200px; display: flex; gap: 8px; align-items: flex-start;
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-weight: 400;
+    cursor: pointer; background: #fff;
+  }
+  .choice input { margin-top: 3px; }
+  .choice b { display: block; font-size: 14px; margin-bottom: 2px; }
+  .choice span { font-size: 13px; color: var(--muted); }
+  button.gen {
+    width: 100%; padding: 13px; border: 0; border-radius: 12px; background: var(--accent);
+    color: #fff; font: inherit; font-weight: 600; font-size: 15px; cursor: pointer;
+  }
+  pre {
+    background: #1d2129; color: #e6e8ee; padding: 14px; border-radius: 10px;
+    overflow-x: auto; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+    margin: 0; white-space: pre;
+  }
+  .copy {
+    margin-top: 10px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 9px;
+    background: #fff; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .copy.done { border-color: var(--ok); color: var(--ok); }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; }
+  .steps li { counter-increment: s; padding-left: 34px; position: relative; margin-bottom: 14px; font-size: 15px; }
+  .steps li::before {
+    content: counter(s); position: absolute; left: 0; top: 1px;
+    width: 22px; height: 22px; border-radius: 50%; background: #eef2ff; color: var(--accent);
+    font-size: 12px; font-weight: 700; display: grid; place-items: center;
+  }
+  .warn { border-color: #ffe0b2; background: #fffaf0; }
+  .warn b { color: var(--warn); }
+  .hidden { display: none; }
+  code { background: #f2f3f5; padding: 1px 6px; border-radius: 5px; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+  .tiny { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 返回</a>
+  <h1>部署向导</h1>
+  <p class="sub">生成一段命令，在<strong>你自己的服务器</strong>上执行，装好后手机就能访问。</p>
+
+  <div class="card warn">
+    <p style="margin:0 0 8px"><b>先说清楚</b>：这里不卖服务器、不代管你的账号。</p>
+    <p style="margin:0;font-size:14px;color:#4e5969">你需要自己有一台服务器（2 核 2G 足够，约 60~100 元/月）。账号、数据、备案都归你自己。</p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label>① 你的服务器</label>
+      <input id="host" type="text" placeholder="例如 47.100.12.34 或 agent.example.com" autocomplete="off">
+      <p class="hint">填公网 IP 或已经解析到这台机器的域名</p>
+    </div>
+
+    <div class="row">
+      <label>② 访问方式</label>
+      <div class="choice">
+        <label>
+          <input type="radio" name="mode" value="lan" checked>
+          <span><b>只用局域网</b><span>不配域名，手机连同一 Wi-Fi，最简单</span></span>
+        </label>
+        <label>
+          <input type="radio" name="mode" value="public">
+          <span><b>外网也能用</b><span>需要一个域名，自动申请 HTTPS 证书</span></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="row hidden" id="domain-row">
+      <label>③ 域名</label>
+      <input id="domain" type="text" placeholder="例如 dsh.example.com" autocomplete="off">
+      <p class="hint">先把域名 A 记录指向 ① 里填的 IP，再执行下面的命令</p>
+    </div>
+
+    <div class="row">
+      <label>④ 操作系统</label>
+      <div class="choice">
+        <label><input type="radio" name="os" value="debian" checked><span><b>Ubuntu / Debian</b><span>apt 系</span></span></label>
+        <label><input type="radio" name="os" value="win"><span><b>Windows</b><span>已经有 DSH 在跑</span></span></label>
+      </div>
+    </div>
+
+    <button class="gen" id="gen">生成部署命令</button>
+  </div>
+
+  <div class="card hidden" id="result">
+    <label style="margin-bottom:10px">在服务器上执行</label>
+    <pre id="script"></pre>
+    <button class="copy" id="copy">复制</button>
+  </div>
+
+  <div class="card hidden" id="after">
+    <label style="margin-bottom:10px">装好之后</label>
+    <ol class="steps">
+      <li>执行完命令，终端会打印一个带令牌的地址</li>
+      <li>手机打开那个地址（或扫终端里的二维码）</li>
+      <li>看到配对页后输入名字，之后这台手机就记住了</li>
+    </ol>
+    <p class="tiny">如果打不开，先看 <code>systemctl status caddy</code> 是否 active，再确认云服务器的安全组放行了 80/443。</p>
+  </div>
+
+  <div class="card">
+    <label>不想自己装？</label>
+    <p style="font-size:15px;margin:0 0 10px">有两个选择：</p>
+    <ul style="margin:0;padding-left:20px;font-size:15px;color:#4e5969">
+      <li><a href="/trial">申请免费试用</a>（我这边开一个，限量、免费、不保证可用性）</li>
+      <li>按 <a href="https://github.com/imtokenxinluo/dsh-mobile-chat/blob/main/docs/安装与使用.md">安装文档</a> 自己来，遇到问题提 issue</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const state = { mode: 'lan', os: 'debian' }
+
+document.querySelectorAll('input[name=mode]').forEach((el) => {
+  el.addEventListener('change', () => {
+    state.mode = el.value
+    $('domain-row').classList.toggle('hidden', state.mode !== 'public')
+    $('result').classList.add('hidden')
+  })
+})
+document.querySelectorAll('input[name=os]').forEach((el) => {
+  el.addEventListener('change', () => { state.os = el.value; $('result').classList.add('hidden') })
+})
+
+function debianScript(host, domain) {
+  const publicUrl = state.mode === 'public' ? `https://${domain}` : `http://${host}:3080`
+  return `#!/usr/bin/env bash
+set -euo pipefail
+
+# ── DSH 手机版一键部署（Ubuntu / Debian）────────────────
+# 只装必要组件：Node 20+、Caddy（可选）、DSH、手机端插件
+# 数据都留在本机，不经过任何第三方
+
+PUBLIC_URL="${publicUrl}"
+
+echo "==> 1/4 检查 Node"
+if ! command -v node >/dev/null 2>&1; then
+  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  apt-get install -y nodejs
+fi
+node -v
+
+echo "==> 2/4 安装 DSH 与手机端插件"
+npm i -g @deepseek-ai/dsh
+dsh plugin --profile web add dsh-mobile-core@0.1.1
+dsh plugin --profile web add dsh-mobile-chat@0.3.6
+
+echo "==> 3/4 写入公网地址"
+# 让二维码/链接指向你实际访问的地址
+echo "export DSH_MOBILE_PUBLIC_URL=$PUBLIC_URL" >> ~/.bashrc
+export DSH_MOBILE_PUBLIC_URL=$PUBLIC_URL
+
+${state.mode === 'public' ? `echo "==> 4/4 配置 Caddy 反代 + 自动 HTTPS"
+if ! command -v caddy >/dev/null 2>&1; then
+  apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update && apt-get install -y caddy
+fi
+
+cat >/etc/caddy/Caddyfile <<'CADDY'
+${domain} {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:3080 {
+    flush_interval -1
+  }
+}
+CADDY
+systemctl reload caddy || systemctl restart caddy
+echo "HTTPS 地址：https://${domain}/m"` : `echo "==> 4/4 直接监听局域网（不装 Caddy）"
+# 用 0.0.0.0 让同网段手机能连；仅内网使用，不要暴露到公网
+sed -i 's/--host 127.0.0.1/--host 0.0.0.0/' ~/.bashrc 2>/dev/null || true
+echo "局域网地址：http://$(hostname -I | awk '{print $1}'):3080/m"`}
+
+echo ""
+echo "==> 完成。启动 DSH："
+echo "    dsh web --host ${state.mode === 'public' ? '127.0.0.1' : '0.0.0.0'}"
+echo ""
+echo "启动后终端会打印带令牌的地址，手机打开即可。"
+`
+}
+
+function winScript(host, domain) {
+  const publicUrl = state.mode === 'public' ? `https://${domain}` : `http://${host}:3080`
+  return `# ── DSH 手机版部署（Windows PowerShell）─────────────────
+# 以管理员身份运行
+
+$env:DSH_MOBILE_PUBLIC_URL = "${publicUrl}"
+
+# 1. 安装 DSH 与手机端插件
+npm i -g @deepseek-ai/dsh
+dsh plugin --profile web add dsh-mobile-core@0.1.1
+dsh plugin --profile web add dsh-mobile-chat@0.3.6
+
+# 2. 永久写入这个环境变量，重启后仍生效
+[Environment]::SetEnvironmentVariable('DSH_MOBILE_PUBLIC_URL', "${publicUrl}", 'User')
+
+# 3. 启动（局域网用 0.0.0.0，外网建议只绑 127.0.0.1 再用 Caddy 反代）
+dsh web --host ${state.mode === 'public' ? '127.0.0.1' : '0.0.0.0'}
+
+${state.mode === 'public' ? `# 外网访问还需要 Caddy/frp 之类做 443 反代到 127.0.0.1:3080
+# 参考：https://github.com/imtokenxinluo/dsh-mobile-chat/blob/main/docs/服务器运维与合规.md` : '# 手机用同一 Wi-Fi，打开 http://这台电脑的IP:3080/m'}
+`
+}
+
+$('gen').addEventListener('click', () => {
+  const host = $('host').value.trim()
+  const domain = $('domain').value.trim()
+  if (host === '') { $('host').focus(); return }
+  if (state.mode === 'public' && domain === '') { $('domain').focus(); return }
+  const script = state.os === 'win' ? winScript(host, domain) : debianScript(host, domain)
+  $('script').textContent = script
+  $('result').classList.remove('hidden')
+  $('after').classList.remove('hidden')
+  $('result').scrollIntoView({ behavior: 'smooth', block: 'start' })
+})
+
+$('copy').addEventListener('click', async () => {
+  const text = $('script').textContent
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    document.body.appendChild(area)
+    area.select()
+    document.execCommand('copy')
+    area.remove()
+  }
+  const button = $('copy')
+  button.textContent = '已复制'
+  button.classList.add('done')
+  setTimeout(() => { button.textContent = '复制'; button.classList.remove('done') }, 1600)
+})
+</script>
+</body>
+</html>

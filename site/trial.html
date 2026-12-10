@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>免费试用 · DSH 手机版</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2129; --muted:#86909c; --line:#e5e6eb; --accent:#3b6cf6; --ok:#1f9d55; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--fg);
+    font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  .wrap { max-width: 700px; margin:0 auto; padding:28px 20px 80px; }
+  a.back { color:var(--muted); text-decoration:none; font-size:14px; }
+  h1 { font-size:24px; margin:18px 0 8px; }
+  .sub { color:var(--muted); margin:0 0 22px; font-size:15px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-size:14px; font-weight:600; margin-bottom:6px; }
+  input[type=text], textarea, select {
+    width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px;
+    font:inherit; font-size:15px; background:#fff; color:var(--fg);
+  }
+  textarea { min-height:90px; resize:vertical; }
+  .row { margin-bottom:16px; }
+  .row:last-child { margin-bottom:0; }
+  .hint { font-size:13px; color:var(--muted); margin:4px 0 0; }
+  .btn {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    width:100%; padding:13px; border:0; border-radius:12px; background:var(--accent);
+    color:#fff; font:inherit; font-weight:600; font-size:15px; text-decoration:none; cursor:pointer;
+  }
+  .btn.ghost { background:#fff; color:var(--fg); border:1px solid var(--line); }
+  ul { margin:0; padding-left:20px; font-size:15px; color:#4e5969; }
+  li { margin-bottom:6px; }
+  .warn { border-color:#ffe0b2; background:#fffaf0; }
+  .warn b { color:#b7791f; }
+  .hidden { display:none; }
+  code { background:#f2f3f5; padding:1px 6px; border-radius:5px; font:13px/1.5 ui-monospace,Consolas,monospace; }
+  .tiny { font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 返回</a>
+  <h1>免费试用</h1>
+  <p class="sub">我这边开一个实例，给你一个地址，手机打开就能用。</p>
+
+  <div class="card warn">
+    <p style="margin:0 0 8px"><b>请先看清楚这几条</b></p>
+    <ul style="margin:0">
+      <li><b>免费</b>：不收钱，也不接受赞助换服务</li>
+      <li><b>限量</b>：同时只开几个，用完还名额</li>
+      <li><b>不保证可用</b>：机器是我的测试机，可能随时重启或下线</li>
+      <li><b>不进你的数据</b>：会话内容留在这台机器上，我不会主动查看；但也请不要用它做敏感操作</li>
+      <li><b>不许转卖</b>：这是个人非经营性服务，不能拿去做付费业务</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label>你想用它做什么</label>
+      <textarea id="use" placeholder="例如：上下班路上看 agent 跑任务，需要点确认"></textarea>
+    </div>
+    <div class="row">
+      <label>你电脑上装的是哪个 agent</label>
+      <select id="agent">
+        <option value="dsh">DSH（DeepSeek Harness）</option>
+        <option value="pi">Pi</option>
+        <option value="qwen">Qwen Code</option>
+        <option value="kimi">Kimi Code</option>
+        <option value="other">其他 / 不确定</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>大概用多久</label>
+      <input id="days" type="text" placeholder="例如：试用一周，看顺不顺手" autocomplete="off">
+    </div>
+    <button class="btn" id="apply">生成申请</button>
+  </div>
+
+  <div class="card hidden" id="result">
+    <label style="margin-bottom:10px">把下面的内容发给我</label>
+    <p class="tiny" style="margin-top:0">点下面的按钮会用 GitHub 打开发帖页，标题和内容已经填好（需要一个 GitHub 账号）。</p>
+    <a class="btn" id="issue" href="#" target="_blank" rel="noreferrer">去 GitHub 提交申请</a>
+    <p class="tiny">不想用 GitHub 也行：把内容复制下来，微信/邮件发给我都可以。</p>
+    <textarea id="preview" readonly></textarea>
+    <button class="btn ghost" id="copy" style="margin-top:10px">复制内容</button>
+  </div>
+
+  <div class="card">
+    <label>开通后你会拿到什么</label>
+    <ul style="margin-top:8px">
+      <li>一个地址，形如 <code>https://你的子域.dshnode.com/m?k=令牌</code></li>
+      <li>手机打开一次就记住，之后不用再输</li>
+      <li>只连你自己电脑上的 agent（你在本机跑的 DSH）</li>
+    </ul>
+    <p class="tiny" style="margin-bottom:0">本质是：我提供中转通道，你的会话内容仍然在你自己的电脑上。不是"云端 AI"。</p>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+
+$('apply').addEventListener('click', () => {
+  const use = $('use').value.trim()
+  if (use === '') { $('use').focus(); return }
+  const agent = $('agent').selectedOptions[0].textContent.trim()
+  const days = $('days').value.trim() || '未填'
+
+  const body = [
+    '## 申请免费试用',
+    '',
+    '**用途**：' + use,
+    '',
+    '**本机 agent**：' + agent,
+    '',
+    '**预计使用时长**：' + days,
+    '',
+    '---',
+    '',
+    '我已知悉：这是免费、限量、不保证可用性的个人测试服务，不会用于付费业务，也不会上传敏感数据。'
+  ].join('\n')
+
+  $('preview').value = body
+  const url = 'https://github.com/imtokenxinluo/dsh-mobile-chat/issues/new'
+    + '?title=' + encodeURIComponent('[试用申请] ' + use.slice(0, 40))
+    + '&body=' + encodeURIComponent(body)
+    + '&labels=' + encodeURIComponent('trial')
+  $('issue').href = url
+  $('result').classList.remove('hidden')
+  $('result').scrollIntoView({ behavior: 'smooth', block: 'start' })
+})
+
+$('copy').addEventListener('click', async () => {
+  const text = $('preview').value
+  try { await navigator.clipboard.writeText(text) } catch {
+    $('preview').select(); document.execCommand('copy')
+  }
+  const b = $('copy')
+  b.textContent = '已复制'
+  setTimeout(() => { b.textContent = '复制内容' }, 1500)
+})
+</script>
+</body>
+</html>
