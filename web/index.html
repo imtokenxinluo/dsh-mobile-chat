@@ -70,6 +70,13 @@
 
   <form id="composer" class="composer" hidden>
     <div id="suggest" class="suggest" hidden></div>
+    <div id="turn-error" class="turn-error" hidden>
+      <div class="te-text" id="te-text"></div>
+      <div class="te-actions">
+        <button type="button" id="te-compact" class="te-btn">压缩上下文</button>
+        <button type="button" id="te-close" class="te-close" aria-label="关闭">✕</button>
+      </div>
+    </div>
     <div class="composer-card">
       <div id="attach-strip" class="attach-strip" hidden></div>
       <textarea id="input" rows="1" placeholder="描述你要构建的内容，/ 指令" enterkeyhint="send"></textarea>

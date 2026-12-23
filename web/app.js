@@ -1374,6 +1374,19 @@ async function api(path, options = {}) {
     try { void lock.release() } catch { /* 已释放 */ }
   }
 
+  /** 上一轮失败时的提示条：把宿主的原话显示出来，并给一个压缩入口。 */
+  function showTurnError(message) {
+    if (el.turnError === null || el.teText === null) return
+    const text = String(message ?? '').trim()
+    if (text === '') { el.turnError.hidden = true; return }
+    el.teText.textContent = text
+    el.turnError.hidden = false
+    // 上下文相关的失败才显示「压缩上下文」
+    const needsCompact = /context|token|length|too long|上下文|超长|token/i.test(text)
+    const compact = document.getElementById('te-compact')
+    if (compact !== null) compact.hidden = !needsCompact
+  }
+
   function markRunning(running, options = {}) {
     // 不在会话页（比如刚点了返回）就不要触发完成提示音
     if (running === false && state.sessionId === null) { state.running = false; state.runSeen = false; releaseWakeLock(); return }
@@ -1422,6 +1435,15 @@ async function api(path, options = {}) {
           })
           .catch(() => {})
       }
+      // 上一轮失败（含 token/上下文用尽）：宿主只在这里给，页面原来完全没处理
+      const failure = item?.lastTurnError ?? null
+      const failureKey = failure === null ? '' : JSON.stringify(failure)
+      if (failureKey !== state.lastFailureKey) {
+        state.lastFailureKey = failureKey
+        if (failure === null) showTurnError('')
+        else showTurnError(failure.message ?? failure.code ?? '上一轮执行失败')
+      }
+
       const card = item?.pendingCard ?? null
       if (card !== null && String(card.type || '').startsWith('question/')) renderQuestion(card)
       else if (state.question === null) renderQuestion(null)
@@ -2453,6 +2475,16 @@ async function api(path, options = {}) {
     if (state.archivedView) leaveArchive()
     else enterArchive()
   })
+  // 上一轮失败提示条：压缩上下文 / 关闭
+  document.getElementById('te-compact')?.addEventListener('click', () => {
+    el.input.value = '/compact'
+    syncSendButton()
+    void send()
+  })
+  document.getElementById('te-close')?.addEventListener('click', () => {
+    showTurnError('')
+  })
+
   el.composer.addEventListener('submit', (event) => {
     event.preventDefault()
     const hasText = el.input.value.trim() !== ''

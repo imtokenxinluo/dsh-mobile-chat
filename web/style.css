@@ -1066,3 +1066,35 @@ body {
   color: #c92a2a;
   border-color: #ffa8a8;
 }
+
+/* 上一轮失败 / 上下文用尽 */
+.turn-error {
+  margin: 0 10px 6px;
+  padding: 10px 12px;
+  border: 1px solid #ffc9c9;
+  border-radius: 12px;
+  background: #fff5f5;
+  color: #a61e1e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.turn-error[hidden] { display: none; }
+.turn-error .te-actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.turn-error .te-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #ffa8a8;
+  background: #fff;
+  color: #a61e1e;
+  font: inherit;
+  font-size: 13px;
+  touch-action: manipulation;
+}
+.turn-error .te-close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #a61e1e;
+  font-size: 15px;
+  padding: 4px 8px;
+}
